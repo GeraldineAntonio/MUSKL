@@ -119,6 +119,8 @@ class AuthController extends ChangeNotifier {
   Future<void> deleteGymAnnouncement({required String announcementId}) =>
       repository.deleteGymAnnouncement(announcementId: announcementId);
 
+  Future<int> sendPushTest() => repository.sendPushTest();
+
   Future<void> reassignClientTrainer(
           {required String clientId, required String trainerId}) =>
       repository.reassignClientTrainer(

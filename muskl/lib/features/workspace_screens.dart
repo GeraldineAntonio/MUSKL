@@ -315,6 +315,7 @@ class _NotificationSettingsScreenState
   bool _pushNotificationsEnabled = false;
   bool _loading = true;
   bool _saving = false;
+  bool _testingPush = false;
   late Future<List<Map<String, dynamic>>> _notifications;
 
   @override
@@ -408,6 +409,10 @@ class _NotificationSettingsScreenState
     }
   }
 
+  String _readablePushError(Object error) => error is AuthException
+      ? error.message
+      : error.toString().replaceFirst('Exception: ', '');
+
   bool get _pushEnabled => _pushNotificationsEnabled;
 
   Future<void> _setPush(bool enabled) async {
@@ -431,9 +436,24 @@ class _NotificationSettingsScreenState
       _pushNotificationsEnabled = enabled;
       if (mounted) setState(() {});
     } catch (error) {
-      _showMessage('No se pudieron cambiar las notificaciones: $error');
+      _showMessage(
+          'No se pudieron cambiar las notificaciones: ${_readablePushError(error)}');
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _sendPushTest() async {
+    if (_testingPush || !_pushEnabled) return;
+    setState(() => _testingPush = true);
+    try {
+      final devices = await authController.sendPushTest();
+      _showMessage(
+          'Firebase aceptó el aviso de prueba para $devices dispositivo(s).');
+    } catch (error) {
+      _showMessage('No se pudo enviar la prueba: ${_readablePushError(error)}');
+    } finally {
+      if (mounted) setState(() => _testingPush = false);
     }
   }
 
@@ -641,6 +661,39 @@ class _NotificationSettingsScreenState
                 _setPush,
                 Icons.notifications_active_outlined,
               ),
+              if (!pushNotificationService.hasFirebaseConfiguration) ...[
+                const SizedBox(height: 8),
+                MusklCard(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, color: AppColors.accent),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Esta APK se compiló sin la configuración de Firebase. No podrá registrar este teléfono ni recibir notificaciones push. Instala la APK generada por el flujo de Android en GitHub Actions.',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_pushEnabled &&
+                  pushNotificationService.hasFirebaseConfiguration) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _saving || _testingPush ? null : _sendPushTest,
+                  icon: _testingPush
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send_outlined),
+                  label: Text(_testingPush
+                      ? 'Enviando prueba…'
+                      : 'Enviar notificación de prueba'),
+                ),
+              ],
               if (_role == UserRole.client) ...[
                 const SizedBox(height: 8),
                 _switch(

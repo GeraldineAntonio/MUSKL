@@ -6,8 +6,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'core/router.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/birthday_celebration_layer.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/api_auth_repository.dart';
+import 'features/auth/auth_models.dart';
 import 'features/notifications/push_notification_service.dart';
 
 /// Permite cambiar el backend al compilar mediante MUSKL_API_URL.
@@ -21,11 +23,11 @@ final authController = AuthController(apiAuthRepository);
 final rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 final appTextScaleNotifier = ValueNotifier<double>(1.0);
 final appThemeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+final birthdayGreetingNotifier = ValueNotifier<String?>(null);
 const appPreferencesStorage = FlutterSecureStorage();
 void _connectSessionUpdates() {
   apiAuthRepository.onSessionChanged = (session) {
     authController.updateSessionFromRepository(session);
-    unawaited(pushNotificationService.syncSession(session));
   };
 }
 
@@ -43,17 +45,69 @@ class MusklApp extends StatefulWidget {
 class _MusklAppState extends State<MusklApp> {
   final _router = buildRouter(authController);
   StreamSubscription<(String, String)>? _pushSubscription;
+  String? _birthdayCheckKey;
 
   @override
   void initState() {
     super.initState();
     _connectSessionUpdates();
+    authController.addListener(_onSessionChanged);
     unawaited(_restorePreferences());
     _pushSubscription = pushNotificationService.foregroundNotifications.listen(
       (notification) => rootScaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(content: Text('${notification.$1}\n${notification.$2}')),
       ),
     );
+  }
+
+  void _onSessionChanged() {
+    final session = authController.session;
+    unawaited(pushNotificationService.syncSession(session));
+    if (session == null) {
+      _birthdayCheckKey = null;
+      birthdayGreetingNotifier.value = null;
+      return;
+    }
+    unawaited(_checkBirthday(session));
+  }
+
+  Future<void> _checkBirthday(Session session) async {
+    if (session.role != UserRole.client) {
+      birthdayGreetingNotifier.value = null;
+      return;
+    }
+    final userKey = session.userId ?? session.memberNumber ?? 'client';
+    final today = DateTime.now();
+    final todayKey =
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    final checkKey = '$userKey:$todayKey';
+    if (_birthdayCheckKey == checkKey) return;
+    _birthdayCheckKey = checkKey;
+    try {
+      final profile = await authController.clientDashboard();
+      final birthDate =
+          DateTime.tryParse(profile['birth_date']?.toString() ?? '');
+      final serverToday =
+          DateTime.tryParse(profile['today']?.toString() ?? '') ?? today;
+      if (birthDate == null ||
+          birthDate.month != serverToday.month ||
+          birthDate.day != serverToday.day ||
+          authController.session?.userId != session.userId) {
+        return;
+      }
+      final greetingKey = 'birthday_greeting_$userKey';
+      if (await appPreferencesStorage.read(key: greetingKey) == todayKey) {
+        return;
+      }
+      await appPreferencesStorage.write(key: greetingKey, value: todayKey);
+      final firstName = (profile['first_name'] ?? '').toString().trim();
+      birthdayGreetingNotifier.value = firstName.isEmpty
+          ? '¡Feliz cumpleaños! Que tengas un día increíble.'
+          : '¡Feliz cumpleaños, $firstName! Que tengas un día increíble.';
+    } catch (_) {
+      // Birthday effects are optional and must not interrupt app startup.
+      _birthdayCheckKey = null;
+    }
   }
 
   Future<void> _restorePreferences() async {
@@ -70,6 +124,7 @@ class _MusklAppState extends State<MusklApp> {
 
   @override
   void dispose() {
+    authController.removeListener(_onSessionChanged);
     _pushSubscription?.cancel();
     super.dispose();
   }
@@ -100,7 +155,10 @@ class _MusklAppState extends State<MusklApp> {
                   data: media.copyWith(
                     textScaler: TextScaler.linear(effectiveScale),
                   ),
-                  child: child ?? const SizedBox.shrink(),
+                  child: BirthdayCelebrationLayer(
+                    greeting: birthdayGreetingNotifier,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
                 );
               },
             ),

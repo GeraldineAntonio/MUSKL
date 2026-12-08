@@ -43,6 +43,8 @@ class PushNotificationService {
       _senderId.isNotEmpty &&
       _projectId.isNotEmpty;
 
+  bool get hasFirebaseConfiguration => isConfigured;
+
   Future<bool> _initialize() async {
     if (!isConfigured) return false;
     final running = _initializing;

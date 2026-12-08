@@ -271,6 +271,7 @@ abstract class AuthRepository {
     required String code,
     required String newPassword,
   });
+  Future<int> sendPushTest();
   Future<void> signOut();
 
   // Admin actions implemented by the API; the fake repository is only a
@@ -1442,6 +1443,9 @@ class FakeAuthRepository implements AuthRepository {
 
   @override
   Future<void> signOut() async {}
+
+  @override
+  Future<int> sendPushTest() async => 1;
 
   @override
   Future<String?> deactivateMember({

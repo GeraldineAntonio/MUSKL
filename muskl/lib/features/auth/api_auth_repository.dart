@@ -1429,6 +1429,14 @@ class ApiAuthRepository implements AuthRepository {
         authenticated: true, body: {'enabled': enabled});
   }
 
+  @override
+  Future<int> sendPushTest() async {
+    final result = Map<String, dynamic>.from(
+        await _request('POST', '/api/v1/push-test', authenticated: true)
+            as Map);
+    return (result['sent'] as num? ?? 0).toInt();
+  }
+
   Future<void> setClientPushReminders(bool enabled) async {
     await _request('PATCH', '/api/v1/client/push-reminders',
         authenticated: true, body: {'enabled': enabled});

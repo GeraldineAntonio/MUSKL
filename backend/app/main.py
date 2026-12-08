@@ -5045,6 +5045,61 @@ def update_push_notification_settings(
     return {'enabled': payload.enabled}
 
 
+@app.post('/api/v1/push-test')
+def send_push_test(user: dict = Depends(current_user)) -> dict:
+    """Send a real FCM test message to this account's registered devices."""
+    if not user.get('push_notifications_enabled'):
+        raise _problem(409, 'PUSH_NOTIFICATIONS_DISABLED',
+                       'Activa primero las notificaciones push de esta cuenta.')
+    with pool.connection() as conn:
+        tokens = conn.execute("SELECT token FROM user_push_tokens WHERE user_id = %s",
+                              (user['id'],)).fetchall()
+    if not tokens:
+        raise _problem(409, 'PUSH_DEVICE_NOT_REGISTERED',
+                       'Este teléfono todavía no está registrado para recibir avisos.')
+    app_instance = _firebase_admin_app()
+    if app_instance is None:
+        raise _problem(503, 'PUSH_SERVER_NOT_CONFIGURED',
+                       'El servicio de notificaciones de MUSKL no está conectado en el servidor.')
+
+    from firebase_admin import messaging
+
+    sent = 0
+    retryable_failure = False
+    for row in tokens:
+        try:
+            messaging.send(messaging.Message(
+                token=row['token'],
+                notification=messaging.Notification(
+                    title='Prueba de notificaciones MUSKL',
+                    body='¡Todo listo! Este teléfono puede recibir avisos push.'),
+                data={'kind': 'push_test'},
+                android=messaging.AndroidConfig(
+                    priority='high',
+                    notification=messaging.AndroidNotification(
+                        channel_id='workout_reminders'))),
+                app=app_instance)
+            sent += 1
+        except Exception as error:
+            error_code = getattr(error, 'code', '')
+            if error_code in ('messaging/registration-token-not-registered',
+                              'messaging/invalid-registration-token'):
+                with pool.connection() as conn:
+                    conn.execute('DELETE FROM user_push_tokens WHERE token = %s',
+                                 (row['token'],))
+            else:
+                retryable_failure = True
+            log.warning('FCM test notification failed for user %s (%s)',
+                        user['id'], error_code or type(error).__name__)
+    if sent == 0:
+        if retryable_failure:
+            raise _problem(502, 'PUSH_TEST_FAILED',
+                           'Firebase no pudo entregar la notificación de prueba. Revisa la configuración de FCM en Render.')
+        raise _problem(409, 'PUSH_DEVICE_TOKEN_EXPIRED',
+                       'El registro de este teléfono venció. Desactiva y vuelve a activar las notificaciones.')
+    return {'sent': sent}
+
+
 @app.patch('/api/v1/client/push-reminders')
 def update_client_push_reminder_settings(
         payload: PushReminderPreference,

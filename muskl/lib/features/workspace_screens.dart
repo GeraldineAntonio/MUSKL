@@ -3412,6 +3412,7 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
   String search = '';
   late Future<List<Map<String, dynamic>>> _clients;
   late Future<List<Map<String, dynamic>>> _notifications;
+  late Future<List<Map<String, dynamic>>> _gymAnnouncements;
   Timer? _assignmentRequestTimer;
 
   @override
@@ -3419,10 +3420,12 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
     super.initState();
     _loadClients();
     _notifications = authController.trainerNotifications();
+    _gymAnnouncements = authController.currentGymAnnouncements();
     _assignmentRequestTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
         setState(() {
           _notifications = authController.trainerNotifications();
+          _gymAnnouncements = authController.currentGymAnnouncements();
           _loadClients();
         });
       }
@@ -3474,6 +3477,45 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
       items: _trainerNav,
       selected: 0,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        FutureBuilder<List<Map<String, dynamic>>>(
+          future: _gymAnnouncements,
+          builder: (context, snapshot) {
+            final announcements = snapshot.data ?? [];
+            if (announcements.isEmpty) return const SizedBox.shrink();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _section('Avisos del gimnasio'),
+                for (final announcement in announcements)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: MusklCard(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.campaign_outlined,
+                              color: AppColors.red),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(announcement['title'].toString(),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800)),
+                                const SizedBox(height: 4),
+                                Text(announcement['body'].toString()),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
         FutureBuilder<List<Map<String, dynamic>>>(
             future: _notifications,
             builder: (context, snapshot) {
@@ -7921,6 +7963,11 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             Icons.notifications_active_outlined,
             onTap: () =>
                 context.push(_notificationsPath(authController.session?.role))),
+        _setting(
+            'Avisos del gimnasio',
+            'Publica anuncios y elige quién los recibe',
+            Icons.campaign_outlined,
+            onTap: () => context.push('/admin/announcements')),
         _setting('Apariencia y texto', 'Tema y tamaño de letra',
             Icons.text_fields_outlined,
             onTap: () =>
@@ -7929,15 +7976,15 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             _PrototypeSettings.gymName,
             '${_PrototypeSettings.gymAddress} · ${_PrototypeSettings.gymPhone}',
             Icons.business_outlined,
-            onTap: _editGym),
+            onTap: () => context.push('/admin/gym')),
         _setting(
             'Horarios de apertura',
             _formatGymHours(_PrototypeSettings.hours).replaceAll('\n', ' · '),
             Icons.schedule,
-            onTap: _editHours),
+            onTap: () => context.push('/admin/gym')),
         _setting('Planes de membresía',
             _plans.map((p) => p['name']).join(' · '), Icons.card_membership,
-            onTap: _editPlans),
+            onTap: () => context.push('/admin/memberships')),
         _setting(
             'Administradores',
             '${_admins.length} cuenta(s) · ${_admins.map((u) => '${u['first_name']} ${u['last_name']}').join(', ')}',
@@ -7956,6 +8003,759 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             style: MusklButtonStyle.secondary,
             onPressed: authController.signOut),
       ]));
+}
+
+class AdminAnnouncementsScreen extends StatefulWidget {
+  const AdminAnnouncementsScreen({super.key});
+
+  @override
+  State<AdminAnnouncementsScreen> createState() =>
+      _AdminAnnouncementsScreenState();
+}
+
+class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
+  final _title = TextEditingController();
+  final _body = TextEditingController();
+  String _audience = 'all';
+  String _recipientFilter = 'all';
+  String? _groupId;
+  DateTime _startsAt = DateTime.now().add(const Duration(minutes: 1));
+  DateTime _expiresAt = DateTime.now().add(const Duration(days: 7));
+  bool _saving = false;
+  late Future<List<Map<String, dynamic>>> _recipients;
+  late Future<List<Map<String, dynamic>>> _groups;
+  late Future<List<Map<String, dynamic>>> _announcements;
+  final Set<String> _selectedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  void _load() {
+    _recipients = authController.announcementRecipients();
+    _groups = authController.announcementGroups();
+    _announcements = authController.gymAnnouncements();
+  }
+
+  void _message(String value) {
+    if (mounted)
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(value)));
+  }
+
+  List<Map<String, dynamic>> _filteredRecipients(
+          List<Map<String, dynamic>> rows) =>
+      rows.where((row) {
+        switch (_recipientFilter) {
+          case 'clients':
+            return row['role'] == 'client';
+          case 'trainers':
+            return row['role'] == 'trainer';
+          case 'overdue':
+            return row['role'] == 'client' && row['overdue'] == true;
+          default:
+            return true;
+        }
+      }).toList();
+
+  Future<void> _pickDate({required bool start}) async {
+    final current = start ? _startsAt : _expiresAt;
+    final date = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+    );
+    if (time == null) return;
+    final chosen =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    setState(() {
+      if (start) {
+        _startsAt = chosen;
+        if (!_expiresAt.isAfter(chosen)) {
+          _expiresAt = chosen.add(const Duration(days: 1));
+        }
+      } else if (chosen.isAfter(_startsAt)) {
+        _expiresAt = chosen;
+      }
+    });
+  }
+
+  Future<void> _saveGroup() async {
+    if (_selectedIds.isEmpty) {
+      _message('Selecciona primero a las personas que formarán el grupo.');
+      return;
+    }
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('GUARDAR GRUPO'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 80,
+          decoration: const InputDecoration(
+            labelText: 'Nombre del grupo',
+            hintText: 'Ej. Avisos de mantenimiento',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('Guardar grupo'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    try {
+      final group = await authController.createAnnouncementGroup(
+        name: name,
+        memberIds: _selectedIds.toList(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _groupId = group['id'].toString();
+        _audience = 'group';
+        _groups = authController.announcementGroups();
+      });
+      _message('Grupo guardado con ${_selectedIds.length} personas.');
+    } catch (e) {
+      _message('No se pudo guardar el grupo: $e');
+    }
+  }
+
+  Future<void> _deleteGroup(Map<String, dynamic> group) async {
+    try {
+      await authController.deleteAnnouncementGroup(
+          groupId: group['id'].toString());
+      if (!mounted) return;
+      setState(() {
+        if (_groupId == group['id'].toString()) _groupId = null;
+        _groups = authController.announcementGroups();
+      });
+    } catch (e) {
+      _message('No se pudo borrar el grupo: $e');
+    }
+  }
+
+  Future<void> _create() async {
+    if (_title.text.trim().isEmpty || _body.text.trim().isEmpty) {
+      _message('Escribe un título y el texto del aviso.');
+      return;
+    }
+    if (_audience == 'selected' && _selectedIds.isEmpty) {
+      _message('Selecciona a quién enviar el aviso.');
+      return;
+    }
+    if (_audience == 'group' && _groupId == null) {
+      _message('Elige un grupo guardado.');
+      return;
+    }
+    if (!_expiresAt.isAfter(_startsAt)) {
+      _message('El aviso debe vencer después de publicarse.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final result = await authController.createGymAnnouncement(
+        title: _title.text.trim(),
+        body: _body.text.trim(),
+        audience: _audience,
+        startsAt: _startsAt,
+        expiresAt: _expiresAt,
+        recipientIds:
+            _audience == 'selected' ? _selectedIds.toList() : const [],
+        groupId: _audience == 'group' ? _groupId : null,
+      );
+      if (!mounted) return;
+      setState(() {
+        _title.clear();
+        _body.clear();
+        _announcements = authController.gymAnnouncements();
+      });
+      _message(result['published'] == true
+          ? 'Aviso publicado y enviado a ${result['recipient_count']} personas.'
+          : 'Aviso programado para ${_startsAt.toLocal()}.');
+    } catch (e) {
+      _message('No se pudo guardar el aviso: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _deleteAnnouncement(Map<String, dynamic> item) async {
+    try {
+      await authController.deleteGymAnnouncement(
+          announcementId: item['id'].toString());
+      if (mounted)
+        setState(() => _announcements = authController.gymAnnouncements());
+    } catch (e) {
+      _message('No se pudo quitar el aviso: $e');
+    }
+  }
+
+  String _audienceLabel(String value) => switch (value) {
+        'all' => 'Todos: socios y entrenadores',
+        'clients' => 'Socios en general',
+        'trainers' => 'Entrenadores',
+        'overdue_clients' => 'Socios con membresía vencida',
+        'selected' => 'Personas seleccionadas',
+        'group' => 'Grupo guardado',
+        _ => value,
+      };
+
+  @override
+  Widget build(BuildContext context) => WorkspacePage(
+        title: 'Avisos del gimnasio',
+        kicker: 'ADMINISTRACIÓN',
+        items: _adminNav,
+        selected: 3,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          MusklCard(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('CREAR AVISO',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w900, letterSpacing: .6)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _title,
+                    maxLength: 100,
+                    decoration: const InputDecoration(
+                        labelText: 'Título', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _body,
+                    maxLength: 1200,
+                    minLines: 3,
+                    maxLines: 6,
+                    decoration: const InputDecoration(
+                        labelText: 'Anuncio',
+                        hintText: 'Escribe el aviso para tus socios...',
+                        border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: _audience,
+                    decoration: const InputDecoration(
+                        labelText: 'Destinatarios',
+                        border: OutlineInputBorder()),
+                    items: [
+                      for (final value in [
+                        'all',
+                        'clients',
+                        'overdue_clients',
+                        'trainers',
+                        'selected',
+                        'group'
+                      ])
+                        DropdownMenuItem(
+                            value: value, child: Text(_audienceLabel(value))),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _audience = value ?? 'all'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                        child: OutlinedButton.icon(
+                      onPressed: () => _pickDate(start: true),
+                      icon: const Icon(Icons.schedule),
+                      label: Text(
+                          'Publicar · ${_startsAt.day}/${_startsAt.month} ${TimeOfDay.fromDateTime(_startsAt).format(context)}'),
+                    )),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: OutlinedButton.icon(
+                      onPressed: () => _pickDate(start: false),
+                      icon: const Icon(Icons.timer_off_outlined),
+                      label: Text(
+                          'Vence · ${_expiresAt.day}/${_expiresAt.month} ${TimeOfDay.fromDateTime(_expiresAt).format(context)}'),
+                    )),
+                  ]),
+                  if (_audience == 'selected') ...[
+                    _section('Elegir destinatarios',
+                        action: 'Guardar grupo', onAction: _saveGroup),
+                    Wrap(spacing: 6, children: [
+                      for (final option in const [
+                        ('all', 'Todos'),
+                        ('clients', 'Socios'),
+                        ('trainers', 'Entrenadores'),
+                        ('overdue', 'Vencidos')
+                      ])
+                        ChoiceChip(
+                            label: Text(option.$2),
+                            selected: _recipientFilter == option.$1,
+                            onSelected: (_) =>
+                                setState(() => _recipientFilter = option.$1)),
+                    ]),
+                    Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () async {
+                            final rows = await _recipients;
+                            if (!mounted) return;
+                            setState(() {
+                              final visible = _filteredRecipients(rows)
+                                  .map((r) => r['id'].toString());
+                              if (visible.every(_selectedIds.contains)) {
+                                _selectedIds.removeAll(visible);
+                              } else {
+                                _selectedIds.addAll(visible);
+                              }
+                            });
+                          },
+                          icon: const Icon(Icons.select_all),
+                          label: Text(
+                              'Seleccionar todos · ${_selectedIds.length} seleccionados'),
+                        )),
+                    FutureBuilder<List<Map<String, dynamic>>>(
+                      future: _recipients,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState == ConnectionState.waiting)
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        if (snapshot.hasError)
+                          return Text(
+                              'No se pudieron cargar los destinatarios: ${snapshot.error}');
+                        final rows = _filteredRecipients(snapshot.data ?? []);
+                        if (rows.isEmpty)
+                          return const Text(
+                              'No hay personas en esta categoría.');
+                        return ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 280),
+                          child: ListView(
+                            shrinkWrap: true,
+                            children: [
+                              for (final row in rows)
+                                CheckboxListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  value: _selectedIds
+                                      .contains(row['id'].toString()),
+                                  title: Text(
+                                      '${row['first_name']} ${row['last_name']}'),
+                                  subtitle: Text(row['role'] == 'trainer'
+                                      ? 'Entrenador · ${row['email']}'
+                                      : 'Socio ${row['member_number'] ?? ''} · ${row['membership_plan'] ?? 'Sin plan'}${row['overdue'] == true ? ' · VENCIDA' : ''}'),
+                                  onChanged: (selected) => setState(() {
+                                    final id = row['id'].toString();
+                                    if (selected == true) {
+                                      _selectedIds.add(id);
+                                    } else {
+                                      _selectedIds.remove(id);
+                                    }
+                                  }),
+                                )
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  if (_audience == 'group') ...[
+                    const SizedBox(height: 10),
+                    FutureBuilder<List<Map<String, dynamic>>>(
+                      future: _groups,
+                      builder: (context, snapshot) {
+                        final groups = snapshot.data ?? [];
+                        if (groups.isEmpty)
+                          return const Text(
+                              'No hay grupos guardados. Usa “Personas seleccionadas” para crear uno.');
+                        return DropdownButtonFormField<String>(
+                          value:
+                              groups.any((g) => g['id'].toString() == _groupId)
+                                  ? _groupId
+                                  : null,
+                          decoration: const InputDecoration(
+                              labelText: 'Grupo guardado',
+                              border: OutlineInputBorder()),
+                          items: [
+                            for (final group in groups)
+                              DropdownMenuItem(
+                                  value: group['id'].toString(),
+                                  child: Text(
+                                      '${group['name']} · ${group['member_count']} personas'))
+                          ],
+                          onChanged: (value) =>
+                              setState(() => _groupId = value),
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  MusklButton(
+                      label: _saving ? 'Guardando...' : 'Guardar aviso',
+                      icon: Icons.campaign_outlined,
+                      loading: _saving,
+                      onPressed: _saving ? null : _create),
+                ]),
+          ),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _groups,
+            builder: (context, snapshot) {
+              final groups = snapshot.data ?? [];
+              if (groups.isEmpty) return const SizedBox.shrink();
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _section('Grupos guardados'),
+                    for (final group in groups)
+                      MusklCard(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.group_outlined,
+                              color: AppColors.accent),
+                          title: Text(group['name'].toString()),
+                          subtitle:
+                              Text('${group['member_count']} destinatarios'),
+                          trailing: IconButton(
+                            tooltip: 'Eliminar grupo',
+                            onPressed: () => _deleteGroup(group),
+                            icon: const Icon(Icons.delete_outline,
+                                color: AppColors.red),
+                          ),
+                        ),
+                      ),
+                  ]);
+            },
+          ),
+          _section('Avisos publicados y programados'),
+          FutureBuilder<List<Map<String, dynamic>>>(
+            future: _announcements,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting)
+                return const Center(child: CircularProgressIndicator());
+              if (snapshot.hasError)
+                return Text(
+                    'No se pudieron cargar los avisos: ${snapshot.error}');
+              final rows = snapshot.data ?? [];
+              if (rows.isEmpty)
+                return const Text('No hay avisos activos ni programados.');
+              return Column(children: [
+                for (final row in rows)
+                  MusklCard(
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        const Icon(Icons.campaign_outlined,
+                            color: AppColors.red),
+                        const SizedBox(width: 10),
+                        Expanded(
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                              Text(row['title'].toString(),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w900)),
+                              const SizedBox(height: 4),
+                              Text(row['body'].toString()),
+                              const SizedBox(height: 6),
+                              Text(
+                                  '${row['published'] == true ? 'Publicado' : 'Programado'} · ${row['recipient_count']} destinatarios · vence ${DateTime.tryParse(row['expires_at'].toString())?.toLocal().toString().substring(0, 16) ?? ''}',
+                                  style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11)),
+                            ])),
+                        IconButton(
+                            tooltip: 'Eliminar aviso',
+                            onPressed: () => _deleteAnnouncement(row),
+                            icon: const Icon(Icons.delete_outline,
+                                color: AppColors.red)),
+                      ]))
+              ]);
+            },
+          ),
+        ]),
+      );
+}
+
+class AdminGymSettingsScreen extends StatefulWidget {
+  const AdminGymSettingsScreen({super.key});
+
+  @override
+  State<AdminGymSettingsScreen> createState() => _AdminGymSettingsScreenState();
+}
+
+class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
+  Map<String, dynamic> _gym = {};
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final gym = await authController.adminGym();
+      if (mounted)
+        setState(() {
+          _gym = gym;
+          _loading = false;
+        });
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
+      _message('No se pudieron cargar los datos del gimnasio: $e');
+    }
+  }
+
+  void _message(String text) {
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _editInfo() async {
+    final values = await _editFields(context, 'DATOS DEL GIMNASIO', [
+      'Nombre',
+      'Dirección',
+      'Teléfono'
+    ], [
+      (_gym['name'] ?? '').toString(),
+      (_gym['address'] ?? '').toString(),
+      (_gym['phone'] ?? '').toString()
+    ]);
+    if (values == null) return;
+    try {
+      final saved = await authController.updateAdminGym(
+          name: values[0],
+          address: values[1],
+          phone: values[2],
+          openingHours: Map<String, String>.from(_readGymHours(
+              Map<String, dynamic>.from(_gym['opening_hours'] as Map? ?? {}))));
+      if (mounted) setState(() => _gym = saved);
+      _message('Datos del gimnasio guardados.');
+    } catch (e) {
+      _message('No se pudieron guardar los datos: $e');
+    }
+  }
+
+  Future<void> _editHours() async {
+    final hours = _readGymHours(
+        Map<String, dynamic>.from(_gym['opening_hours'] as Map? ?? {}));
+    final result = await showDialog<Map<String, String>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+            builder: (context, setDialogState) => AlertDialog(
+                  title: const Text('HORARIOS DE APERTURA'),
+                  content: SizedBox(
+                      width: 480,
+                      child: SingleChildScrollView(
+                          child:
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                        for (final day in _weekDays)
+                          _GymDayHoursEditor(
+                              day: day,
+                              value: hours[day] ?? 'Cerrado',
+                              onChanged: (value) =>
+                                  setDialogState(() => hours[day] = value))
+                      ]))),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text('Cancelar')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(dialogContext, hours),
+                        child: const Text('Guardar'))
+                  ],
+                )));
+    if (result == null) return;
+    try {
+      final saved = await authController.updateAdminGym(
+          name: (_gym['name'] ?? '').toString(),
+          address: (_gym['address'] ?? '').toString(),
+          phone: (_gym['phone'] ?? '').toString(),
+          openingHours: result);
+      if (mounted) setState(() => _gym = saved);
+      _message('Horarios actualizados.');
+    } catch (e) {
+      _message('No se pudieron guardar los horarios: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => WorkspacePage(
+        title: 'Gimnasio',
+        kicker: 'ADMINISTRACIÓN',
+        items: _adminNav,
+        selected: 3,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                MusklCard(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      const Text('INFORMACIÓN DEL GIMNASIO',
+                          style: TextStyle(
+                              color: AppColors.red,
+                              fontWeight: FontWeight.w900)),
+                      const SizedBox(height: 8),
+                      Text((_gym['name'] ?? 'Gimnasio').toString(),
+                          style: Theme.of(context).textTheme.titleLarge),
+                      if ((_gym['address'] ?? '').toString().isNotEmpty)
+                        Text((_gym['address'] ?? '').toString()),
+                      if ((_gym['phone'] ?? '').toString().isNotEmpty)
+                        Text('Tel. ${_gym['phone']}'),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                          onPressed: _editInfo,
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Editar información')),
+                    ])),
+                _section('Horarios de apertura'),
+                MusklCard(
+                    child: Column(children: [
+                  for (final day in _weekDays)
+                    ListTile(
+                        dense: true,
+                        title: Text(day),
+                        trailing: Text(_readGymHours(Map<String, dynamic>.from(
+                                _gym['opening_hours'] as Map? ?? {}))[day] ??
+                            'Cerrado'))
+                ])),
+                Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                        onPressed: _editHours,
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Editar horarios'))),
+              ]),
+      );
+}
+
+class AdminMembershipPlansScreen extends StatefulWidget {
+  const AdminMembershipPlansScreen({super.key});
+
+  @override
+  State<AdminMembershipPlansScreen> createState() =>
+      _AdminMembershipPlansScreenState();
+}
+
+class _AdminMembershipPlansScreenState
+    extends State<AdminMembershipPlansScreen> {
+  late Future<List<Map<String, dynamic>>> _plans;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() => _plans = authController.adminPlans();
+
+  Future<void> _edit(Map<String, dynamic>? plan) async {
+    final values = await _editFields(
+        context, plan == null ? 'NUEVA MEMBRESÍA' : 'EDITAR MEMBRESÍA', [
+      'Nombre del plan',
+      'Precio MXN',
+      'Duración en días',
+      'Mínimo de personas',
+      'Máximo de personas'
+    ], [
+      plan?['name']?.toString() ?? '',
+      plan?['price_mxn']?.toString() ?? '',
+      plan?['duration_days']?.toString() ?? '30',
+      plan?['min_group_size']?.toString() ?? '1',
+      plan?['max_group_size']?.toString() ?? '1'
+    ]);
+    if (values == null) return;
+    final price = double.tryParse(values[1]);
+    final days = int.tryParse(values[2]);
+    final min = int.tryParse(values[3]);
+    final max = int.tryParse(values[4]);
+    if (values[0].isEmpty ||
+        price == null ||
+        days == null ||
+        min == null ||
+        max == null ||
+        price < 0 ||
+        days < 1 ||
+        min < 1 ||
+        max < min) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content:
+              Text('Revisa nombre, precio, duración y cantidad de personas.')));
+      return;
+    }
+    try {
+      await authController.saveAdminPlan(
+          id: plan?['id']?.toString(),
+          name: values[0],
+          priceMxn: price,
+          durationDays: days,
+          minGroupSize: min,
+          maxGroupSize: max,
+          active: plan?['active'] != false);
+      if (mounted) setState(_load);
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo guardar el plan: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => WorkspacePage(
+      title: 'Membresías',
+      kicker: 'ADMINISTRACIÓN',
+      items: _adminNav,
+      selected: 3,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _plans,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return Text(
+                'No se pudieron cargar las membresías: ${snapshot.error}');
+          final plans = snapshot.data ?? [];
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final plan in plans)
+                  MusklCard(
+                      child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.card_membership,
+                              color: AppColors.red),
+                          title: Text(plan['name'].toString()),
+                          subtitle: Text(
+                              '\$${plan['price_mxn'] ?? 0} MXN · ${plan['duration_days']} días · ${plan['min_group_size'] ?? 1}–${plan['max_group_size'] ?? 1} personas · ${plan['active'] == true ? 'Disponible' : 'Inactiva'}'),
+                          trailing: IconButton(
+                              onPressed: () => _edit(plan),
+                              icon: const Icon(Icons.edit_outlined)))),
+                const SizedBox(height: 12),
+                MusklButton(
+                    label: 'Agregar membresía',
+                    icon: Icons.add,
+                    onPressed: () => _edit(null)),
+              ]);
+        },
+      ));
 }
 
 class AdminRequestsScreen extends StatefulWidget {

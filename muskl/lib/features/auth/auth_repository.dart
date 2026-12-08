@@ -54,6 +54,22 @@ abstract class AuthRepository {
       String? limitations});
   Future<List<Map<String, dynamic>>> getAdminUsers(
       {String search = '', String? role, String? status});
+  Future<List<Map<String, dynamic>>> getAnnouncementRecipients();
+  Future<List<Map<String, dynamic>>> getAnnouncementGroups();
+  Future<List<Map<String, dynamic>>> getGymAnnouncements();
+  Future<List<Map<String, dynamic>>> getCurrentGymAnnouncements();
+  Future<Map<String, dynamic>> createAnnouncementGroup(
+      {required String name, required List<String> memberIds});
+  Future<Map<String, dynamic>> createGymAnnouncement(
+      {required String title,
+      required String body,
+      required String audience,
+      required DateTime startsAt,
+      required DateTime expiresAt,
+      List<String> recipientIds = const [],
+      String? groupId});
+  Future<void> deleteAnnouncementGroup({required String groupId});
+  Future<void> deleteGymAnnouncement({required String announcementId});
   Future<void> reassignClientTrainer(
       {required String clientId, required String trainerId});
   Future<List<Map<String, dynamic>>> getAdminRoutines(
@@ -286,6 +302,8 @@ abstract class AuthRepository {
 ///   offline@muskl.mx      -> sin conexión
 /// Contraseña "mala" -> credenciales incorrectas. Código de recuperación: 123456.
 class FakeAuthRepository implements AuthRepository {
+  static final List<Map<String, dynamic>> _demoAnnouncementGroups = [];
+  static final List<Map<String, dynamic>> _demoAnnouncements = [];
   // In-memory store of deactivated members for the fake implementation.
   final Map<String, Session> _deactivated = {};
   final Map<DateTime, DateTime> _fakeAttendance = {};
@@ -473,6 +491,81 @@ class FakeAuthRepository implements AuthRepository {
                   .toLowerCase()
                   .contains(search.toLowerCase())))
           .toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> getAnnouncementRecipients() async =>
+      (await getAdminUsers())
+          .where((row) => row['status'] == 'active')
+          .map((row) => {
+                ...row,
+                'overdue': row['id'] == 'demo-client-1',
+                'membership_ends_on': '2026-01-01',
+              })
+          .toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> getAnnouncementGroups() async =>
+      _demoAnnouncementGroups
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> getGymAnnouncements() async =>
+      _demoAnnouncements.map((row) => Map<String, dynamic>.from(row)).toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> getCurrentGymAnnouncements() async =>
+      _demoAnnouncements
+          .where((row) => row['published'] == true)
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+
+  @override
+  Future<Map<String, dynamic>> createAnnouncementGroup(
+      {required String name, required List<String> memberIds}) async {
+    final group = {
+      'id': 'demo-group-${DateTime.now().microsecondsSinceEpoch}',
+      'name': name,
+      'member_count': memberIds.length,
+      'member_ids': memberIds,
+    };
+    _demoAnnouncementGroups.add(group);
+    return Map<String, dynamic>.from(group);
+  }
+
+  @override
+  Future<Map<String, dynamic>> createGymAnnouncement(
+      {required String title,
+      required String body,
+      required String audience,
+      required DateTime startsAt,
+      required DateTime expiresAt,
+      List<String> recipientIds = const [],
+      String? groupId}) async {
+    final announcement = {
+      'id': 'demo-announcement-${DateTime.now().microsecondsSinceEpoch}',
+      'title': title,
+      'body': body,
+      'audience': audience,
+      'starts_at': startsAt.toIso8601String(),
+      'expires_at': expiresAt.toIso8601String(),
+      'published': startsAt.isBefore(DateTime.now()),
+      'recipient_count': recipientIds.length,
+      'group_id': groupId,
+    };
+    _demoAnnouncements.insert(0, announcement);
+    return Map<String, dynamic>.from(announcement);
+  }
+
+  @override
+  Future<void> deleteAnnouncementGroup({required String groupId}) async {
+    _demoAnnouncementGroups.removeWhere((row) => row['id'] == groupId);
+  }
+
+  @override
+  Future<void> deleteGymAnnouncement({required String announcementId}) async {
+    _demoAnnouncements.removeWhere((row) => row['id'] == announcementId);
+  }
 
   @override
   Future<void> reassignClientTrainer(

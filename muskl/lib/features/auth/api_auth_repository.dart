@@ -331,6 +331,81 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getAnnouncementRecipients() async {
+    final rows = await _request('GET', '/api/v1/admin/announcement-recipients',
+        authenticated: true) as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAnnouncementGroups() async {
+    final rows = await _request('GET', '/api/v1/admin/announcement-groups',
+        authenticated: true) as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getGymAnnouncements() async {
+    final rows = await _request('GET', '/api/v1/admin/announcements',
+        authenticated: true) as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getCurrentGymAnnouncements() async {
+    final rows =
+        await _request('GET', '/api/v1/gym/announcements', authenticated: true)
+            as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> createAnnouncementGroup(
+      {required String name, required List<String> memberIds}) async {
+    final row = await _request('POST', '/api/v1/admin/announcement-groups',
+        authenticated: true,
+        body: {'name': name, 'member_ids': memberIds}) as Map;
+    return Map<String, dynamic>.from(row);
+  }
+
+  @override
+  Future<Map<String, dynamic>> createGymAnnouncement(
+      {required String title,
+      required String body,
+      required String audience,
+      required DateTime startsAt,
+      required DateTime expiresAt,
+      List<String> recipientIds = const [],
+      String? groupId}) async {
+    final row = await _request('POST', '/api/v1/admin/announcements',
+        authenticated: true,
+        body: {
+          'title': title,
+          'body': body,
+          'audience': audience,
+          'starts_at': startsAt.toUtc().toIso8601String(),
+          'expires_at': expiresAt.toUtc().toIso8601String(),
+          'recipient_ids': recipientIds,
+          if (groupId != null) 'group_id': groupId,
+        }) as Map;
+    return Map<String, dynamic>.from(row);
+  }
+
+  @override
+  Future<void> deleteAnnouncementGroup({required String groupId}) async {
+    await _request('DELETE',
+        '/api/v1/admin/announcement-groups/${Uri.encodeComponent(groupId)}',
+        authenticated: true);
+  }
+
+  @override
+  Future<void> deleteGymAnnouncement({required String announcementId}) async {
+    await _request('DELETE',
+        '/api/v1/admin/announcements/${Uri.encodeComponent(announcementId)}',
+        authenticated: true);
+  }
+
+  @override
   Future<void> reassignClientTrainer(
       {required String clientId, required String trainerId}) async {
     await _request('POST', '/api/v1/admin/trainers/reassign',

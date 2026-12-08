@@ -200,6 +200,47 @@ class ClientHomeContent extends StatelessWidget {
             ],
           ),
         ),
+        for (final rawNotice
+            in (data['gym_announcements'] as List? ?? const []))
+          Builder(builder: (context) {
+            final notice = Map<String, dynamic>.from(rawNotice as Map);
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: MusklCard(
+                selected: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.campaign_outlined,
+                        color: AppColors.red, size: 24),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              notice['title']?.toString() ??
+                                  'Aviso del gimnasio',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w900)),
+                          const SizedBox(height: 4),
+                          Text(notice['body']?.toString() ?? ''),
+                          if (notice['expires_at'] != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Vigente hasta ${DateTime.tryParse(notice['expires_at'].toString())?.toLocal().toString().substring(0, 16) ?? ''}',
+                              style: TextStyle(
+                                  color: AppColors.textMuted, fontSize: 11),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
         const SizedBox(height: 12),
         Row(
           children: [

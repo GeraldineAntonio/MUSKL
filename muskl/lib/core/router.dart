@@ -270,6 +270,15 @@ GoRouter buildRouter(AuthController auth) {
           path: '/admin/settings',
           builder: (_, __) => const AdminSettingsScreen()),
       GoRoute(
+          path: '/admin/announcements',
+          builder: (_, __) => const AdminAnnouncementsScreen()),
+      GoRoute(
+          path: '/admin/gym',
+          builder: (_, __) => const AdminGymSettingsScreen()),
+      GoRoute(
+          path: '/admin/memberships',
+          builder: (_, __) => const AdminMembershipPlansScreen()),
+      GoRoute(
           path: '/admin/notifications',
           builder: (_, __) => const NotificationSettingsScreen()),
       GoRoute(

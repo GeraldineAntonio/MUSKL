@@ -80,6 +80,45 @@ class AuthController extends ChangeNotifier {
           {String search = '', String? role, String? status}) =>
       repository.getAdminUsers(search: search, role: role, status: status);
 
+  Future<List<Map<String, dynamic>>> announcementRecipients() =>
+      repository.getAnnouncementRecipients();
+
+  Future<List<Map<String, dynamic>>> announcementGroups() =>
+      repository.getAnnouncementGroups();
+
+  Future<List<Map<String, dynamic>>> gymAnnouncements() =>
+      repository.getGymAnnouncements();
+
+  Future<List<Map<String, dynamic>>> currentGymAnnouncements() =>
+      repository.getCurrentGymAnnouncements();
+
+  Future<Map<String, dynamic>> createAnnouncementGroup(
+          {required String name, required List<String> memberIds}) =>
+      repository.createAnnouncementGroup(name: name, memberIds: memberIds);
+
+  Future<Map<String, dynamic>> createGymAnnouncement(
+          {required String title,
+          required String body,
+          required String audience,
+          required DateTime startsAt,
+          required DateTime expiresAt,
+          List<String> recipientIds = const [],
+          String? groupId}) =>
+      repository.createGymAnnouncement(
+          title: title,
+          body: body,
+          audience: audience,
+          startsAt: startsAt,
+          expiresAt: expiresAt,
+          recipientIds: recipientIds,
+          groupId: groupId);
+
+  Future<void> deleteAnnouncementGroup({required String groupId}) =>
+      repository.deleteAnnouncementGroup(groupId: groupId);
+
+  Future<void> deleteGymAnnouncement({required String announcementId}) =>
+      repository.deleteGymAnnouncement(announcementId: announcementId);
+
   Future<void> reassignClientTrainer(
           {required String clientId, required String trainerId}) =>
       repository.reassignClientTrainer(

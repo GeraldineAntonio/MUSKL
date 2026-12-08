@@ -197,10 +197,51 @@ async def _notification_push_loop() -> None:
     """Deliver opted-in in-app notifications as device push notifications."""
     while True:
         try:
+            await asyncio.to_thread(_publish_due_gym_announcements)
             await asyncio.to_thread(_deliver_pending_notification_pushes)
+            await asyncio.to_thread(_purge_expired_gym_announcements)
         except Exception:
             log.exception('Notification push delivery failed; it will retry')
         await asyncio.sleep(30)
+
+
+def _publish_due_gym_announcements() -> int:
+    """Create in-app/push notifications once each scheduled gym notice starts."""
+    published = 0
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            rows = cur.execute("""SELECT id, title, body FROM gym_announcements
+                WHERE push_enqueued_at IS NULL AND starts_at <= now() AND expires_at > now()
+                ORDER BY starts_at, id LIMIT 50 FOR UPDATE SKIP LOCKED""").fetchall()
+            for announcement in rows:
+                cur.execute("""INSERT INTO notifications (user_id, kind, title, body, payload)
+                    SELECT r.user_id, 'gym_announcement', a.title, a.body,
+                           jsonb_build_object('announcement_id', a.id::text)
+                    FROM gym_announcement_recipients r
+                    JOIN gym_announcements a ON a.id = r.announcement_id
+                    JOIN users u ON u.id = r.user_id
+                        AND u.status IN ('active', 'active_no_onboarding')
+                    WHERE a.id = %s""", (announcement['id'],))
+                cur.execute('UPDATE gym_announcements SET push_enqueued_at = now() WHERE id = %s',
+                            (announcement['id'],))
+                published += 1
+    return published
+
+
+def _purge_expired_gym_announcements() -> int:
+    """Remove expired notices and their inbox notifications automatically."""
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            expired = cur.execute("""SELECT id::text FROM gym_announcements
+                WHERE expires_at <= now() ORDER BY expires_at LIMIT 500
+                FOR UPDATE SKIP LOCKED""").fetchall()
+            ids = [row['id'] for row in expired]
+            if not ids:
+                return 0
+            cur.execute("DELETE FROM notifications WHERE payload->>'announcement_id' = ANY(%s)",
+                        (ids,))
+            cur.execute('DELETE FROM gym_announcements WHERE id::text = ANY(%s)', (ids,))
+            return len(ids)
 
 
 def _validate_strong_password(value: str) -> str:
@@ -507,6 +548,21 @@ class TrainerProfileUpdate(BaseModel):
 class AdminPreferencesUpdate(BaseModel):
     new_requests: bool
     account_deletions: bool = True
+
+
+class AnnouncementGroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    member_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class GymAnnouncementCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=1200)
+    audience: Literal['all', 'clients', 'trainers', 'overdue_clients', 'selected', 'group']
+    starts_at: datetime
+    expires_at: datetime
+    recipient_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    group_id: uuid.UUID | None = None
 
 
 class ClientNotificationPreferencesUpdate(BaseModel):
@@ -3853,6 +3909,14 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
         phase_notice = conn.execute("""SELECT id, title, body, payload FROM notifications
             WHERE user_id = %s AND kind = 'new_phase_available' AND read_at IS NULL
             ORDER BY created_at DESC LIMIT 1""", (client['id'],)).fetchone()
+        gym_announcements = conn.execute("""SELECT a.id, a.title, a.body,
+                a.starts_at, a.expires_at
+            FROM gym_announcements a
+            JOIN gym_announcement_recipients r ON r.announcement_id = a.id
+            WHERE a.gym_id = %s AND r.user_id = %s
+              AND a.starts_at <= now() AND a.expires_at > now()
+            ORDER BY a.starts_at DESC, a.created_at DESC LIMIT 5""",
+            (client['gym_id'], client['id'])).fetchall()
     attendance_days = {d['local_date'].isoformat() for d in attendance}
     profile_photo_url = _signed_profile_photo(row['profile_photo_storage_key'])
     trainer_profile_photo_url = _signed_profile_photo(row['trainer_profile_photo_storage_key'])
@@ -3879,6 +3943,10 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
             'app_login_streak': _date_streak({r['d'] for r in access_dates}, row['today']),
             'gym_attendance_streak': _date_streak({r['d'] for r in all_attendance_dates}, row['today']),
             'routine_completion_streak': _routine_streak({r['d'] for r in full_routine_dates}, row['today']),
+            'gym_announcements': [{**notice, 'id': str(notice['id']),
+                'starts_at': notice['starts_at'].isoformat(),
+                'expires_at': notice['expires_at'].isoformat()}
+                for notice in gym_announcements],
             'new_phase_notification': ({**phase_notice, 'id': str(phase_notice['id'])} if phase_notice else None)}
 
 
@@ -4613,6 +4681,202 @@ def get_gym(admin: dict = Depends(active_admin)) -> dict:
         row = conn.execute('SELECT id, name, phone, address, opening_hours, timezone FROM gyms WHERE id = %s',
                            (admin['gym_id'],)).fetchone()
     return row
+
+
+@app.get('/api/v1/admin/announcement-recipients')
+def get_announcement_recipients(admin: dict = Depends(active_admin)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT u.id, u.role, u.first_name, u.last_name, u.email,
+                u.member_number, p.name AS membership_plan, m.ends_on AS membership_ends_on,
+                (m.ends_on IS NOT NULL AND m.ends_on < (now() AT TIME ZONE g.timezone)::date) AS overdue
+            FROM users u JOIN gyms g ON g.id = u.gym_id
+            LEFT JOIN LATERAL (SELECT plan_id, ends_on FROM memberships
+                WHERE client_id = u.id ORDER BY ends_on DESC LIMIT 1) m ON true
+            LEFT JOIN membership_plans p ON p.id = m.plan_id
+            WHERE u.gym_id = %s AND u.status IN ('active', 'active_no_onboarding')
+              AND u.role IN ('client', 'trainer')
+            ORDER BY u.role, u.first_name, u.last_name""", (admin['gym_id'],)).fetchall()
+    return [{**row, 'id': str(row['id']),
+             'membership_ends_on': row['membership_ends_on'].isoformat()
+                 if row['membership_ends_on'] else None} for row in rows]
+
+
+@app.get('/api/v1/admin/announcement-groups')
+def get_announcement_groups(admin: dict = Depends(active_admin)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT g.id, g.name, count(m.user_id)::int AS member_count
+            FROM gym_announcement_groups g
+            LEFT JOIN gym_announcement_group_members m ON m.group_id = g.id
+            WHERE g.gym_id = %s GROUP BY g.id ORDER BY g.name""",
+            (admin['gym_id'],)).fetchall()
+    return [{**row, 'id': str(row['id'])} for row in rows]
+
+
+@app.post('/api/v1/admin/announcement-groups', status_code=201)
+def create_announcement_group(payload: AnnouncementGroupCreate,
+                              admin: dict = Depends(active_admin)) -> dict:
+    member_ids = list(dict.fromkeys(payload.member_ids))
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            eligible = cur.execute("""SELECT id FROM users WHERE id = ANY(%s)
+                AND gym_id = %s AND status IN ('active', 'active_no_onboarding')
+                AND role IN ('client', 'trainer')""",
+                (member_ids, admin['gym_id'])).fetchall()
+            if len(eligible) != len(member_ids):
+                raise _problem(422, 'INVALID_ANNOUNCEMENT_MEMBERS',
+                               'El grupo solo puede incluir socios y entrenadores activos de este gimnasio.')
+            try:
+                group = cur.execute("""INSERT INTO gym_announcement_groups
+                    (gym_id, name, created_by) VALUES (%s, %s, %s)
+                    RETURNING id, name""",
+                    (admin['gym_id'], payload.name.strip(), admin['id'])).fetchone()
+            except Exception as exc:
+                if 'gym_announcement_groups_gym_id_name_key' in str(exc):
+                    raise _problem(409, 'ANNOUNCEMENT_GROUP_NAME_IN_USE',
+                                   'Ya existe un grupo con ese nombre.')
+                raise
+            cur.executemany("""INSERT INTO gym_announcement_group_members (group_id, user_id)
+                VALUES (%s, %s)""", [(group['id'], user_id) for user_id in member_ids])
+    return {'id': str(group['id']), 'name': group['name'], 'member_count': len(member_ids)}
+
+
+@app.delete('/api/v1/admin/announcement-groups/{group_id}', status_code=204)
+def delete_announcement_group(group_id: uuid.UUID,
+                              admin: dict = Depends(active_admin)) -> None:
+    with pool.connection() as conn:
+        result = conn.execute("""DELETE FROM gym_announcement_groups
+            WHERE id = %s AND gym_id = %s RETURNING id""",
+            (group_id, admin['gym_id'])).fetchone()
+    if result is None:
+        raise _problem(404, 'ANNOUNCEMENT_GROUP_NOT_FOUND', 'No encontramos ese grupo.')
+
+
+@app.get('/api/v1/admin/announcements')
+def get_gym_announcements(admin: dict = Depends(active_admin)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT a.id, a.title, a.body, a.audience, a.starts_at,
+                a.expires_at, a.group_id, g.name AS group_name,
+                count(r.user_id)::int AS recipient_count
+            FROM gym_announcements a
+            LEFT JOIN gym_announcement_groups g ON g.id = a.group_id
+            LEFT JOIN gym_announcement_recipients r ON r.announcement_id = a.id
+            WHERE a.gym_id = %s AND a.expires_at > now()
+            GROUP BY a.id, g.name ORDER BY a.starts_at DESC LIMIT 200""",
+            (admin['gym_id'],)).fetchall()
+    return [{**row, 'id': str(row['id']),
+             'group_id': str(row['group_id']) if row['group_id'] else None,
+             'starts_at': row['starts_at'].isoformat(),
+             'expires_at': row['expires_at'].isoformat(),
+             'published': row['starts_at'] <= datetime.now(UTC)} for row in rows]
+
+
+@app.post('/api/v1/admin/announcements', status_code=201)
+def create_gym_announcement(payload: GymAnnouncementCreate,
+                            admin: dict = Depends(active_admin)) -> dict:
+    if payload.starts_at.tzinfo is None or payload.expires_at.tzinfo is None:
+        raise _problem(422, 'ANNOUNCEMENT_TIMEZONE_REQUIRED',
+                       'Selecciona fecha y hora para el aviso.')
+    # If the form was left open past its default start time, publish at once
+    # rather than reject an otherwise valid announcement.
+    starts_at = max(payload.starts_at.astimezone(UTC), datetime.now(UTC))
+    expires_at = payload.expires_at.astimezone(UTC)
+    now = datetime.now(UTC)
+    if expires_at <= starts_at:
+        raise _problem(422, 'INVALID_ANNOUNCEMENT_DATES',
+                       'La publicación debe ser futura y vencer después de publicarse.')
+    if expires_at > starts_at + timedelta(days=365):
+        raise _problem(422, 'ANNOUNCEMENT_TOO_LONG', 'El aviso puede durar hasta un año.')
+    if payload.audience in ('selected', 'group') and payload.audience == 'selected' and not payload.recipient_ids:
+        raise _problem(422, 'ANNOUNCEMENT_RECIPIENTS_REQUIRED', 'Selecciona al menos un destinatario.')
+    if payload.audience == 'group' and payload.group_id is None:
+        raise _problem(422, 'ANNOUNCEMENT_GROUP_REQUIRED', 'Elige un grupo guardado.')
+
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            if payload.audience == 'all':
+                recipient_rows = cur.execute("""SELECT id FROM users WHERE gym_id = %s
+                    AND status IN ('active', 'active_no_onboarding') AND role IN ('client', 'trainer')""",
+                    (admin['gym_id'],)).fetchall()
+            elif payload.audience in ('clients', 'trainers'):
+                role = 'client' if payload.audience == 'clients' else 'trainer'
+                recipient_rows = cur.execute("""SELECT id FROM users WHERE gym_id = %s
+                    AND status IN ('active', 'active_no_onboarding') AND role = %s::muskl_role""",
+                    (admin['gym_id'], role)).fetchall()
+            elif payload.audience == 'overdue_clients':
+                overdue_ids = cur.execute("""SELECT u.id
+                    FROM users u JOIN gyms g ON g.id = u.gym_id
+                    JOIN LATERAL (SELECT ends_on FROM memberships
+                        WHERE client_id = u.id ORDER BY ends_on DESC LIMIT 1) m ON true
+                    WHERE u.gym_id = %s AND u.status IN ('active', 'active_no_onboarding') AND u.role = 'client'
+                      AND m.ends_on < (now() AT TIME ZONE g.timezone)::date
+                    ORDER BY u.id""", (admin['gym_id'],)).fetchall()
+                recipient_rows = overdue_ids
+            elif payload.audience == 'selected':
+                recipient_rows = cur.execute("""SELECT id FROM users WHERE id = ANY(%s)
+                    AND gym_id = %s AND status IN ('active', 'active_no_onboarding') AND role IN ('client', 'trainer')""",
+                    (payload.recipient_ids, admin['gym_id'])).fetchall()
+                if len({r['id'] for r in recipient_rows}) != len(set(payload.recipient_ids)):
+                    raise _problem(422, 'INVALID_ANNOUNCEMENT_RECIPIENTS',
+                                   'La selección incluye personas que ya no están activas en este gimnasio.')
+            else:
+                group = cur.execute("""SELECT id FROM gym_announcement_groups
+                    WHERE id = %s AND gym_id = %s""",
+                    (payload.group_id, admin['gym_id'])).fetchone()
+                if group is None:
+                    raise _problem(404, 'ANNOUNCEMENT_GROUP_NOT_FOUND', 'No encontramos ese grupo.')
+                recipient_rows = cur.execute("""SELECT gm.user_id AS id
+                    FROM gym_announcement_group_members gm
+                    JOIN users u ON u.id = gm.user_id AND u.status IN ('active', 'active_no_onboarding')
+                    WHERE gm.group_id = %s AND u.gym_id = %s
+                      AND u.role IN ('client', 'trainer')""",
+                    (payload.group_id, admin['gym_id'])).fetchall()
+            recipient_ids = list(dict.fromkeys(r['id'] for r in recipient_rows))
+            if not recipient_ids:
+                raise _problem(422, 'ANNOUNCEMENT_NO_RECIPIENTS',
+                               'No hay destinatarios activos para ese criterio.')
+            announcement = cur.execute("""INSERT INTO gym_announcements
+                (gym_id, created_by, title, body, audience, starts_at, expires_at, group_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, title, body, audience, starts_at, expires_at""",
+                (admin['gym_id'], admin['id'], payload.title.strip(), payload.body.strip(),
+                 payload.audience, starts_at, expires_at,
+                 payload.group_id if payload.audience == 'group' else None)).fetchone()
+            cur.executemany("""INSERT INTO gym_announcement_recipients
+                (announcement_id, user_id) VALUES (%s, %s)""",
+                [(announcement['id'], user_id) for user_id in recipient_ids])
+    return {**announcement, 'id': str(announcement['id']),
+            'starts_at': announcement['starts_at'].isoformat(),
+            'expires_at': announcement['expires_at'].isoformat(),
+            'recipient_count': len(recipient_ids), 'published': starts_at <= now}
+
+
+@app.get('/api/v1/gym/announcements')
+def get_current_user_gym_announcements(user: dict = Depends(current_user)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT a.id, a.title, a.body, a.starts_at, a.expires_at
+            FROM gym_announcements a
+            JOIN gym_announcement_recipients r ON r.announcement_id = a.id
+            WHERE a.gym_id = %s AND r.user_id = %s
+              AND a.starts_at <= now() AND a.expires_at > now()
+            ORDER BY a.starts_at DESC, a.created_at DESC LIMIT 10""",
+            (user['gym_id'], user['id'])).fetchall()
+    return [{**row, 'id': str(row['id']),
+             'starts_at': row['starts_at'].isoformat(),
+             'expires_at': row['expires_at'].isoformat()} for row in rows]
+
+
+@app.delete('/api/v1/admin/announcements/{announcement_id}', status_code=204)
+def delete_gym_announcement(announcement_id: uuid.UUID,
+                            admin: dict = Depends(active_admin)) -> None:
+    with pool.connection() as conn:
+        row = conn.execute("""SELECT id::text FROM gym_announcements
+            WHERE id = %s AND gym_id = %s""", (announcement_id, admin['gym_id'])).fetchone()
+        if row:
+            conn.execute("DELETE FROM notifications WHERE payload->>'announcement_id' = %s",
+                         (row['id'],))
+            conn.execute('DELETE FROM gym_announcements WHERE id = %s', (announcement_id,))
+    if row is None:
+        raise _problem(404, 'ANNOUNCEMENT_NOT_FOUND', 'No encontramos ese aviso.')
 
 
 @app.get('/api/v1/admin/preferences')

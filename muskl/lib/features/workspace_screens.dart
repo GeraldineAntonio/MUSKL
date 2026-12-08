@@ -8427,7 +8427,7 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
                       MusklCard(
                         child: ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.group_outlined,
+                          leading: Icon(Icons.group_outlined,
                               color: AppColors.accent),
                           title: Text(group['name'].toString()),
                           subtitle:

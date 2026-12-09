@@ -248,7 +248,9 @@ GoRouter buildRouter(AuthController auth) {
           builder: (_, state) => ChangeEmailScreen(
               currentEmail: state.uri.queryParameters['email'] ?? '')),
       GoRoute(
-          path: '/admin/users', builder: (_, __) => const AdminUsersScreen()),
+          path: '/admin/users',
+          builder: (_, state) => AdminUsersScreen(
+              initialFilter: state.uri.queryParameters['filter'] ?? 'Todos')),
       GoRoute(
           path: '/admin/routines',
           builder: (_, __) => const AdminRoutinesScreen()),

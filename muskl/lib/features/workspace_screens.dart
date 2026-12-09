@@ -315,7 +315,6 @@ class _NotificationSettingsScreenState
   bool _pushNotificationsEnabled = false;
   bool _loading = true;
   bool _saving = false;
-  bool _testingPush = false;
   late Future<List<Map<String, dynamic>>> _notifications;
 
   @override
@@ -440,20 +439,6 @@ class _NotificationSettingsScreenState
           'No se pudieron cambiar las notificaciones: ${_readablePushError(error)}');
     } finally {
       if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _sendPushTest() async {
-    if (_testingPush || !_pushEnabled) return;
-    setState(() => _testingPush = true);
-    try {
-      final devices = await authController.sendPushTest();
-      _showMessage(
-          'Firebase aceptó el aviso de prueba para $devices dispositivo(s).');
-    } catch (error) {
-      _showMessage('No se pudo enviar la prueba: ${_readablePushError(error)}');
-    } finally {
-      if (mounted) setState(() => _testingPush = false);
     }
   }
 
@@ -676,22 +661,6 @@ class _NotificationSettingsScreenState
                       ),
                     ],
                   ),
-                ),
-              ],
-              if (_pushEnabled &&
-                  pushNotificationService.hasFirebaseConfiguration) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _saving || _testingPush ? null : _sendPushTest,
-                  icon: _testingPush
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.send_outlined),
-                  label: Text(_testingPush
-                      ? 'Enviando prueba…'
-                      : 'Enviar notificación de prueba'),
                 ),
               ],
               if (_role == UserRole.client) ...[
@@ -1048,6 +1017,20 @@ Widget _metric(String value, String label, {Color? color, Color? background}) {
 String _restTimeLabel(Object? value) {
   final seconds = int.tryParse(value?.toString() ?? '') ?? 0;
   return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+}
+
+String _membershipExpiryText(Object? value) {
+  final expiry = DateTime.tryParse(value?.toString() ?? '');
+  if (expiry == null) return 'Vencimiento sin registrar';
+  final date = DateTime(expiry.year, expiry.month, expiry.day);
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final daysLeft = date.difference(today).inDays;
+  final formatted =
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+  if (daysLeft < 0) return 'Venció el $formatted';
+  if (daysLeft == 0) return 'Vence hoy · $formatted';
+  return 'Vence el $formatted · faltan $daysLeft días';
 }
 
 String _profileDateLabel(Object? value) {
@@ -2112,8 +2095,11 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
   void initState() {
     super.initState();
     _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
-    _controller.initialize().then((_) {
-      if (mounted) setState(() {});
+    _controller.initialize().then((_) async {
+      await _controller.setLooping(true);
+      if (!mounted) return;
+      setState(() {});
+      await _controller.play();
     }).catchError((Object error) {
       if (mounted) setState(() => _error = error);
     });
@@ -2140,21 +2126,34 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
     if (!_controller.value.isInitialized) {
       return const CircularProgressIndicator(color: AppColors.red);
     }
-    return Stack(alignment: Alignment.center, children: [
-      AspectRatio(
-        aspectRatio: _controller.value.aspectRatio,
-        child: VideoPlayer(_controller),
-      ),
-      IconButton.filledTonal(
-        tooltip:
-            _controller.value.isPlaying ? 'Pausar video' : 'Reproducir video',
-        onPressed: () => _controller.value.isPlaying
-            ? _controller.pause()
-            : _controller.play(),
-        icon:
-            Icon(_controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
-      ),
-    ]);
+    final videoSize = _controller.value.size;
+    return Stack(
+      fit: StackFit.expand,
+      alignment: Alignment.center,
+      children: [
+        FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: videoSize.width,
+            height: videoSize.height,
+            child: VideoPlayer(_controller),
+          ),
+        ),
+        Center(
+          child: IconButton.filledTonal(
+            tooltip: _controller.value.isPlaying
+                ? 'Pausar video'
+                : 'Reproducir video',
+            onPressed: () => _controller.value.isPlaying
+                ? _controller.pause()
+                : _controller.play(),
+            icon: Icon(
+                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -2254,7 +2253,7 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
                               widget.mediaUrl,
                               width: double.infinity,
                               height: 220,
-                              fit: BoxFit.contain,
+                              fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) => Icon(
                                   Icons.broken_image_outlined,
                                   size: 64,
@@ -3290,6 +3289,19 @@ class _ClientProfileWorkspaceScreenState
                                 .toString(),
                             style: const TextStyle(
                                 fontSize: 18, fontWeight: FontWeight.w900),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _membershipExpiryText(data['membership_ends_on']),
+                            style: TextStyle(
+                              color: _membershipExpiryText(
+                                data['membership_ends_on'],
+                              ).startsWith('Venció')
+                                  ? AppColors.red
+                                  : AppColors.textMuted,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
                           ),
                         ],
                       ),
@@ -6719,6 +6731,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ? (day['total'] as num).toInt()
                     : m);
             final pending = (stats['pending_requests'] as num? ?? 0).toInt();
+            final overdueMembers =
+                (stats['overdue_memberships'] as num? ?? 0).toInt();
             return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -6759,6 +6773,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     _metric(
                         '${stats['attendance_today'] ?? 0}', 'Asistencias hoy'),
                   ]),
+                  if (overdueMembers > 0) ...[
+                    const SizedBox(height: 9),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => context.go('/admin/users?filter=Vencidos'),
+                      child: MusklCard(
+                        selected: true,
+                        child: Row(children: [
+                          const Icon(Icons.event_busy_outlined,
+                              color: AppColors.red),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              '$overdueMembers socios con membresía vencida · revisar en Usuarios',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right),
+                        ]),
+                      ),
+                    ),
+                  ],
                   _section('Asistencia · últimos 7 días'),
                   MusklCard(
                       child: SizedBox(
@@ -6808,19 +6845,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 }
 
 class AdminUsersScreen extends StatefulWidget {
-  const AdminUsersScreen({super.key});
+  const AdminUsersScreen({super.key, this.initialFilter = 'Todos'});
+  final String initialFilter;
   @override
   State<AdminUsersScreen> createState() => _AdminUsersScreenState();
 }
 
 class _AdminUsersScreenState extends State<AdminUsersScreen> {
-  String filter = 'Todos';
+  late String filter;
   String search = '';
   late Future<List<Map<String, dynamic>>> _users;
 
   @override
   void initState() {
     super.initState();
+    filter = const {'Todos', 'Socios', 'Entrenadores', 'Vencidos', 'Baja'}
+            .contains(widget.initialFilter)
+        ? widget.initialFilter
+        : 'Todos';
     _reload();
   }
 
@@ -6829,7 +6871,9 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         ? 'client'
         : filter == 'Entrenadores'
             ? 'trainer'
-            : null;
+            : filter == 'Vencidos'
+                ? 'client'
+                : null;
     final status = filter == 'Baja' ? 'deactivated' : null;
     _users =
         authController.adminUsers(search: search, role: role, status: status);
@@ -6838,9 +6882,13 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
   Widget _userRecord(Map<String, dynamic> user) {
     final role = user['role']?.toString().toLowerCase();
     final status = user['status']?.toString().toLowerCase();
+    final expiry = (user['membership_ends_on'] ?? '').toString();
+    final membershipLabel = role == 'client' && expiry.isNotEmpty
+        ? ' · ${user['membership_overdue'] == true ? 'VENCIDO · ' : ''}${user['membership_plan'] ?? 'Membresía'} · vence $expiry'
+        : '';
     return _record(
       '${user['first_name']} ${user['last_name']}',
-      '${role == 'client' ? 'Socio' : role == 'trainer' ? 'Entrenador' : 'Admin'} · ${status == 'deactivated' ? 'Baja' : status == 'pending' ? 'En revisión' : status == 'rejected' ? 'Rechazado' : 'Activo'}${user['member_number'] == null ? '' : ' · ${user['member_number']}'}',
+      '${role == 'client' ? 'Socio' : role == 'trainer' ? 'Entrenador' : 'Admin'} · ${status == 'deactivated' ? 'Baja' : status == 'pending' ? 'En revisión' : status == 'rejected' ? 'Rechazado' : 'Activo'}${user['member_number'] == null ? '' : ' · ${user['member_number']}'}$membershipLabel',
       icon: Icons.person_outline,
       onTap: () async {
         final changed = await context
@@ -6881,7 +6929,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                 })),
         Wrap(
             spacing: 6,
-            children: ['Todos', 'Socios', 'Entrenadores', 'Baja']
+            children: ['Todos', 'Socios', 'Entrenadores', 'Vencidos', 'Baja']
                 .map((v) => ChoiceChip(
                     label: Text(v),
                     selected: filter == v,
@@ -6903,11 +6951,20 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                   'No se pudieron cargar los usuarios: ${snapshot.error}',
                   style: const TextStyle(color: AppColors.red));
             }
-            final rows = snapshot.data ?? [];
+            final loadedRows = snapshot.data ?? [];
+            final rows = filter == 'Vencidos'
+                ? loadedRows
+                    .where((user) =>
+                        user['membership_overdue'] == true &&
+                        user['status'] != 'deactivated')
+                    .toList()
+                : loadedRows;
             return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _section('${rows.length} usuarios'),
+                  _section(filter == 'Vencidos'
+                      ? '${rows.length} socios con membresía vencida'
+                      : '${rows.length} usuarios'),
                   if (rows.isEmpty)
                     const Text('No hay usuarios que coincidan.'),
                   for (final user in rows) _userRecord(user),
@@ -7671,6 +7728,43 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
     }
   }
 
+  Future<void> _showAdministrators() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          children: [
+            const ListTile(
+              leading: Icon(Icons.admin_panel_settings_outlined),
+              title: Text('ADMINISTRADORES DEL GIMNASIO'),
+            ),
+            if (_admins.isEmpty)
+              const ListTile(title: Text('No hay otras cuentas activas.')),
+            for (final admin in _admins)
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: AppColors.red.withValues(alpha: .14),
+                  child: const Icon(Icons.person_outline, color: AppColors.red),
+                ),
+                title: Text(
+                    '${admin['first_name'] ?? ''} ${admin['last_name'] ?? ''}'
+                        .trim()),
+                subtitle: Text([
+                  if ((admin['email'] ?? '').toString().isNotEmpty)
+                    admin['email'].toString(),
+                  if ((admin['phone'] ?? '').toString().isNotEmpty)
+                    admin['phone'].toString(),
+                ].join(' · ')),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _loadGym() async {
     try {
       final gym = await authController.adminGym();
@@ -8032,21 +8126,14 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
                 context.push(_accessibilityPath(authController.session?.role))),
         _setting(
             _PrototypeSettings.gymName,
-            '${_PrototypeSettings.gymAddress} · ${_PrototypeSettings.gymPhone}',
+            'Datos, horarios de apertura y planes de membresía',
             Icons.business_outlined,
             onTap: () => context.push('/admin/gym')),
         _setting(
-            'Horarios de apertura',
-            _formatGymHours(_PrototypeSettings.hours).replaceAll('\n', ' · '),
-            Icons.schedule,
-            onTap: () => context.push('/admin/gym')),
-        _setting('Planes de membresía',
-            _plans.map((p) => p['name']).join(' · '), Icons.card_membership,
-            onTap: () => context.push('/admin/memberships')),
-        _setting(
             'Administradores',
-            '${_admins.length} cuenta(s) · ${_admins.map((u) => '${u['first_name']} ${u['last_name']}').join(', ')}',
-            Icons.admin_panel_settings_outlined),
+            '${_admins.length} cuenta(s) activa(s) · Ver nombres y contacto',
+            Icons.admin_panel_settings_outlined,
+            onTap: _showAdministrators),
         _setting(
             'Códigos de invitación',
             '${_invites.where((i) => i['revoked_at'] == null && i['used_at'] == null).length} código(s) activo(s)',
@@ -8080,7 +8167,6 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
   DateTime _startsAt = DateTime.now().add(const Duration(minutes: 1));
   DateTime _expiresAt = DateTime.now().add(const Duration(days: 7));
   bool _saving = false;
-  bool _testingPush = false;
   late Future<List<Map<String, dynamic>>> _recipients;
   late Future<List<Map<String, dynamic>>> _groups;
   late Future<List<Map<String, dynamic>>> _announcements;
@@ -8109,23 +8195,6 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
     if (mounted)
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(value)));
-  }
-
-  Future<void> _testPush() async {
-    if (_testingPush) return;
-    setState(() => _testingPush = true);
-    try {
-      final devices = await authController.sendPushTest();
-      _message(
-          'Prueba enviada a $devices dispositivo(s) de esta cuenta. Revisa la bandeja de notificaciones del teléfono.');
-    } catch (error) {
-      final message = error is AuthException
-          ? error.message
-          : error.toString().replaceFirst('Exception: ', '');
-      _message('No se pudo enviar la prueba push: $message');
-    } finally {
-      if (mounted) setState(() => _testingPush = false);
-    }
   }
 
   List<Map<String, dynamic>> _filteredRecipients(
@@ -8308,25 +8377,6 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
         items: _adminNav,
         selected: 3,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          OutlinedButton.icon(
-            onPressed: _testingPush ? null : _testPush,
-            icon: _testingPush
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.notifications_active_outlined),
-            label: Text(_testingPush
-                ? 'Probando notificaciones…'
-                : 'Probar push en este teléfono'),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(
-              'La prueba revisa Firebase y el teléfono de la cuenta admin. Cada destinatario también debe permitir las notificaciones.',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-            ),
-          ),
           MusklCard(
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -8597,6 +8647,7 @@ class AdminGymSettingsScreen extends StatefulWidget {
 
 class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
   Map<String, dynamic> _gym = {};
+  List<Map<String, dynamic>> _plans = [];
   bool _loading = true;
 
   @override
@@ -8607,10 +8658,14 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
 
   Future<void> _load() async {
     try {
-      final gym = await authController.adminGym();
+      final results = await Future.wait<dynamic>([
+        authController.adminGym(),
+        authController.adminPlans(),
+      ]);
       if (mounted)
         setState(() {
-          _gym = gym;
+          _gym = results[0] as Map<String, dynamic>;
+          _plans = results[1] as List<Map<String, dynamic>>;
           _loading = false;
         });
     } catch (e) {
@@ -8622,6 +8677,55 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
   void _message(String text) {
     if (mounted)
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _editPlan(Map<String, dynamic>? plan) async {
+    final values = await _editFields(
+        context, plan == null ? 'NUEVA MEMBRESÍA' : 'EDITAR MEMBRESÍA', [
+      'Nombre del plan',
+      'Precio MXN',
+      'Duración en días',
+      'Mínimo de personas',
+      'Máximo de personas'
+    ], [
+      plan?['name']?.toString() ?? '',
+      plan?['price_mxn']?.toString() ?? '',
+      plan?['duration_days']?.toString() ?? '30',
+      plan?['min_group_size']?.toString() ?? '1',
+      plan?['max_group_size']?.toString() ?? '1',
+    ]);
+    if (values == null) return;
+    final price = double.tryParse(values[1]);
+    final days = int.tryParse(values[2]);
+    final min = int.tryParse(values[3]);
+    final max = int.tryParse(values[4]);
+    if (values[0].trim().isEmpty ||
+        price == null ||
+        days == null ||
+        min == null ||
+        max == null ||
+        price < 0 ||
+        days < 1 ||
+        min < 1 ||
+        max < min) {
+      _message('Revisa nombre, precio, duración y cantidad de personas.');
+      return;
+    }
+    try {
+      await authController.saveAdminPlan(
+        id: plan?['id']?.toString(),
+        name: values[0].trim(),
+        priceMxn: price,
+        durationDays: days,
+        minGroupSize: min,
+        maxGroupSize: max,
+        active: plan?['active'] != false,
+      );
+      await _load();
+      _message('Plan de membresía guardado.');
+    } catch (e) {
+      _message('No se pudo guardar el plan: $e');
+    }
   }
 
   Future<void> _editInfo() async {
@@ -8739,6 +8843,62 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
                         onPressed: _editHours,
                         icon: const Icon(Icons.edit_outlined),
                         label: const Text('Editar horarios'))),
+                _section('Planes de membresía',
+                    action: 'Agregar plan', onAction: () => _editPlan(null)),
+                if (_plans.isEmpty)
+                  const MusklCard(
+                      child: Text('Todavía no hay planes configurados.')),
+                for (final plan in _plans)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 9),
+                    child: MusklCard(
+                      child: Row(children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: AppColors.red.withValues(alpha: .12),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: const Icon(Icons.card_membership,
+                              color: AppColors.red),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(plan['name'].toString(),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 16)),
+                              const SizedBox(height: 3),
+                              Text(
+                                '\$${plan['price_mxn']} MXN · ${plan['duration_days']} días',
+                                style: TextStyle(
+                                    color: AppColors.textMuted, fontSize: 12),
+                              ),
+                              Text(
+                                '${plan['min_group_size'] ?? 1}–${plan['max_group_size'] ?? 1} personas · ${plan['active'] == true ? 'Disponible' : 'Pausado'}',
+                                style: TextStyle(
+                                    color: plan['active'] == true
+                                        ? AppColors.accent
+                                        : AppColors.textMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Editar plan',
+                          onPressed: () => _editPlan(plan),
+                          icon: const Icon(Icons.edit_outlined),
+                        ),
+                      ]),
+                    ),
+                  ),
+                const SizedBox(height: 8),
               ]),
       );
 }
@@ -8870,12 +9030,14 @@ class AdminBenefitPassesScreen extends StatefulWidget {
 class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
   final _title = TextEditingController();
   final _description = TextEditingController();
+  final _durationController = TextEditingController(text: '7');
   late Future<List<Map<String, dynamic>>> _clients;
   late Future<List<Map<String, dynamic>>> _passes;
+  late Future<List<Map<String, dynamic>>> _templates;
   String? _clientId;
+  String? _templateId;
   String _type = 'membership_extension';
-  int _extraDays = 7;
-  DateTime? _eventDate;
+  int _durationDays = 7;
   bool _saving = false;
 
   @override
@@ -8887,24 +9049,15 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
   void _load() {
     _clients = authController.adminUsers(role: 'client');
     _passes = authController.adminCourtesyPasses();
+    _templates = authController.adminBenefitTemplates();
   }
 
   @override
   void dispose() {
     _title.dispose();
     _description.dispose();
+    _durationController.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickEventDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _eventDate ?? now,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 3),
-    );
-    if (picked != null && mounted) setState(() => _eventDate = picked);
   }
 
   Future<void> _assign() async {
@@ -8917,26 +9070,56 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
       _message('Escribe el nombre de la promoción o del pase.');
       return;
     }
+    final durationDays = int.tryParse(_durationController.text.trim());
+    if (durationDays == null || durationDays < 1 || durationDays > 365) {
+      _message('La vigencia debe ser de 1 a 365 días.');
+      return;
+    }
+    _durationDays = durationDays;
+    var saveForReuse = false;
+    if (_templateId == null) {
+      saveForReuse = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Guardar promoción'),
+              content: const Text(
+                  '¿Quieres guardar esta promoción para volver a usarla con otro socio?'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Solo usar esta vez')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Guardar para después')),
+              ],
+            ),
+          ) ??
+          false;
+      if (!mounted) return;
+    }
     setState(() => _saving = true);
     try {
       await authController.createAdminCourtesyPass(
         clientId: clientId,
-        title: _title.text.trim(),
-        description: _description.text.trim(),
-        benefitType: _type,
-        extraDays: _type == 'membership_extension' ? _extraDays : 0,
-        eventDate: _type == 'event_pass' ? _eventDate : null,
+        templateId: _templateId,
+        title: _templateId == null ? _title.text.trim() : null,
+        description: _templateId == null ? _description.text.trim() : null,
+        benefitType: _templateId == null ? _type : null,
+        durationDays: _templateId == null ? durationDays : null,
+        saveForReuse: saveForReuse,
       );
       if (!mounted) return;
       _title.clear();
       _description.clear();
+      _durationController.text = '7';
       setState(() {
-        _eventDate = null;
+        _templateId = null;
         _passes = authController.adminCourtesyPasses();
+        _templates = authController.adminBenefitTemplates();
       });
       _message(_type == 'membership_extension'
           ? 'Pase asignado y vencimiento actualizado.'
-          : 'Pase de evento asignado y notificación enviada.');
+          : 'Pase asignado durante $_durationDays días.');
     } catch (error) {
       if (mounted) _message('No se pudo asignar el pase: $error');
     } finally {
@@ -8984,6 +9167,65 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
                         style: TextStyle(fontWeight: FontWeight.w900)),
                     const SizedBox(height: 12),
                     FutureBuilder<List<Map<String, dynamic>>>(
+                      future: _templates,
+                      builder: (context, snapshot) {
+                        final templates = snapshot.data ?? [];
+                        return DropdownButtonFormField<String>(
+                          value: _templateId ?? '',
+                          decoration: const InputDecoration(
+                              labelText: 'Promoción guardada',
+                              border: OutlineInputBorder()),
+                          items: [
+                            const DropdownMenuItem(
+                                value: '',
+                                child: Text('Crear una nueva promoción')),
+                            for (final template in templates)
+                              DropdownMenuItem(
+                                value: template['id'].toString(),
+                                child: Text(
+                                  '${template['title']} · ${template['duration_days']} días',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: _saving
+                              ? null
+                              : (value) {
+                                  final id = value == null || value.isEmpty
+                                      ? null
+                                      : value;
+                                  Map<String, dynamic>? template;
+                                  for (final row in templates) {
+                                    if (row['id'].toString() == id) {
+                                      template = row;
+                                      break;
+                                    }
+                                  }
+                                  setState(() {
+                                    _templateId = id;
+                                    if (template != null) {
+                                      _title.text =
+                                          template['title'].toString();
+                                      _description.text =
+                                          template['description'].toString();
+                                      _type =
+                                          template['benefit_type'].toString();
+                                      _durationDays =
+                                          (template['duration_days'] as num)
+                                              .toInt();
+                                      _durationController.text =
+                                          '$_durationDays';
+                                    } else {
+                                      _title.clear();
+                                      _description.clear();
+                                    }
+                                  });
+                                },
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    FutureBuilder<List<Map<String, dynamic>>>(
                       future: _clients,
                       builder: (context, snapshot) {
                         if (snapshot.connectionState ==
@@ -9027,6 +9269,11 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
                     TextField(
                       controller: _title,
                       maxLength: 100,
+                      onChanged: (_) {
+                        if (_templateId != null) {
+                          setState(() => _templateId = null);
+                        }
+                      },
                       decoration: const InputDecoration(
                           labelText: 'Nombre del beneficio',
                           hintText: 'Ej. Semana de cortesía',
@@ -9038,9 +9285,14 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
                       maxLength: 500,
                       minLines: 2,
                       maxLines: 4,
+                      onChanged: (_) {
+                        if (_templateId != null) {
+                          setState(() => _templateId = null);
+                        }
+                      },
                       decoration: const InputDecoration(
-                          labelText: 'Descripción (opcional)',
-                          hintText: 'Escribe las condiciones o detalles',
+                          labelText: 'Motivo o detalles (opcional)',
+                          hintText: 'Ej. promoción de aniversario o cortesía',
                           border: OutlineInputBorder()),
                     ),
                     const SizedBox(height: 4),
@@ -9059,40 +9311,35 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
                       ],
                       onChanged: _saving
                           ? null
-                          : (value) => setState(
-                              () => _type = value ?? 'membership_extension'),
+                          : (value) => setState(() {
+                                _templateId = null;
+                                _type = value ?? 'membership_extension';
+                              }),
                     ),
-                    if (_type == 'membership_extension') ...[
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<int>(
-                        value: _extraDays,
-                        decoration: const InputDecoration(
-                            labelText: 'Días de cortesía',
-                            border: OutlineInputBorder()),
-                        items: const [7, 14, 30]
-                            .map((days) => DropdownMenuItem(
-                                value: days, child: Text('$days días extra')))
-                            .toList(),
-                        onChanged: _saving
-                            ? null
-                            : (value) =>
-                                setState(() => _extraDays = value ?? 7),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _durationController,
+                      enabled: !_saving,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: _type == 'membership_extension'
+                            ? 'Días extra de membresía'
+                            : 'Vigencia del pase en días',
+                        border: const OutlineInputBorder(),
+                        helperText: _type == 'membership_extension'
+                            ? 'Se agregan al vencimiento actual o desde hoy si ya venció.'
+                            : 'El pase será válido desde hoy por esta cantidad de días.',
                       ),
-                      const SizedBox(height: 7),
-                      Text(
-                          'Se suman al vencimiento actual; si ya venció, se cuentan desde hoy.',
-                          style: TextStyle(
-                              color: AppColors.textMuted, fontSize: 12)),
-                    ] else ...[
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: _saving ? null : _pickEventDate,
-                        icon: const Icon(Icons.event_outlined),
-                        label: Text(_eventDate == null
-                            ? 'Agregar fecha del evento (opcional)'
-                            : 'Evento · ${_dateLabel(_eventDate!.toIso8601String())}'),
-                      ),
-                    ],
+                      onChanged: (value) {
+                        final days = int.tryParse(value);
+                        setState(() {
+                          _templateId = null;
+                          if (days != null && days >= 1 && days <= 365) {
+                            _durationDays = days;
+                          }
+                        });
+                      },
+                    ),
                     const SizedBox(height: 14),
                     MusklButton(
                       label: _saving ? 'Asignando…' : 'Asignar beneficio',
@@ -9159,7 +9406,9 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
                                       pass['benefit_type'] ==
                                               'membership_extension'
                                           ? '+${pass['extra_days']} días · vence ${_dateLabel(pass['membership_ends_on_after'])}'
-                                          : 'Pase de evento${pass['event_date'] == null ? '' : ' · ${_dateLabel(pass['event_date'])}'}',
+                                          : pass['valid_for_days'] != null
+                                              ? 'Pase · ${pass['valid_for_days']} días${pass['valid_until'] == null ? '' : ' · vence ${_dateLabel(pass['valid_until'])}'}'
+                                              : 'Pase de evento${pass['event_date'] == null ? '' : ' · ${_dateLabel(pass['event_date'])}'}',
                                       style: TextStyle(
                                           color: AppColors.accent,
                                           fontSize: 12,

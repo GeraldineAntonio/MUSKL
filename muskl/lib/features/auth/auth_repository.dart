@@ -54,14 +54,20 @@ abstract class AuthRepository {
       String? limitations});
   Future<List<Map<String, dynamic>>> getAdminUsers(
       {String search = '', String? role, String? status});
+  Future<Map<String, dynamic>> recordAdminMembershipPayment({
+    required String clientId,
+    required String planId,
+  });
   Future<List<Map<String, dynamic>>> getAdminCourtesyPasses();
+  Future<List<Map<String, dynamic>>> getAdminBenefitTemplates();
   Future<Map<String, dynamic>> createAdminCourtesyPass({
     required String clientId,
-    required String title,
-    required String description,
-    required String benefitType,
-    required int extraDays,
-    DateTime? eventDate,
+    String? templateId,
+    String? title,
+    String? description,
+    String? benefitType,
+    int? durationDays,
+    bool saveForReuse = false,
   });
   Future<List<Map<String, dynamic>>> getAnnouncementRecipients();
   Future<List<Map<String, dynamic>>> getAnnouncementGroups();
@@ -504,38 +510,77 @@ class FakeAuthRepository implements AuthRepository {
           .toList();
 
   @override
+  Future<Map<String, dynamic>> recordAdminMembershipPayment({
+    required String clientId,
+    required String planId,
+  }) async {
+    final client = (await getAdminUsers(role: 'client'))
+        .firstWhere((row) => row['id'] == clientId);
+    final plan = _demoPlans.firstWhere((row) => row['id'] == planId);
+    final endsOn = DateTime.now()
+        .add(Duration(days: (plan['duration_days'] as num).toInt() - 1));
+    return {
+      'client_id': clientId,
+      'plan_name': plan['name'],
+      'membership_ends_on': endsOn.toIso8601String().substring(0, 10),
+      'amount_mxn': plan['price_mxn'],
+      'first_name': client['first_name'],
+    };
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> getAdminCourtesyPasses() async =>
       _demoCourtesyPasses.map((row) => Map<String, dynamic>.from(row)).toList()
         ..sort((a, b) =>
             b['created_at'].toString().compareTo(a['created_at'].toString()));
 
+  static final List<Map<String, dynamic>> _demoBenefitTemplates = [];
+
+  @override
+  Future<List<Map<String, dynamic>>> getAdminBenefitTemplates() async =>
+      _demoBenefitTemplates
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
+
   @override
   Future<Map<String, dynamic>> createAdminCourtesyPass({
     required String clientId,
-    required String title,
-    required String description,
-    required String benefitType,
-    required int extraDays,
-    DateTime? eventDate,
+    String? templateId,
+    String? title,
+    String? description,
+    String? benefitType,
+    int? durationDays,
+    bool saveForReuse = false,
   }) async {
     final clients = await getAdminUsers(role: 'client');
     final client = clients.firstWhere((row) => row['id'] == clientId);
     final now = DateTime.now();
+    final template = templateId == null
+        ? null
+        : _demoBenefitTemplates.firstWhere((row) => row['id'] == templateId);
+    final savedTitle = title ?? template?['title']?.toString() ?? '';
+    final savedDescription =
+        description ?? template?['description']?.toString() ?? '';
+    final savedType = benefitType ??
+        template?['benefit_type']?.toString() ??
+        'membership_extension';
+    final days = durationDays ?? (template?['duration_days'] as int?) ?? 7;
     final item = <String, dynamic>{
       'id': 'demo-pass-${_demoCourtesyPasses.length + 1}',
       'client_id': clientId,
-      'title': title,
-      'description': description,
-      'benefit_type': benefitType,
-      'extra_days': extraDays,
-      'event_date': eventDate?.toIso8601String().substring(0, 10),
-      'membership_ends_on_after': benefitType == 'membership_extension'
-          ? now
-              .add(Duration(days: extraDays))
-              .toIso8601String()
-              .substring(0, 10)
+      'title': savedTitle,
+      'description': savedDescription,
+      'benefit_type': savedType,
+      'extra_days': savedType == 'membership_extension' ? days : 0,
+      'valid_for_days': savedType == 'event_pass' ? days : null,
+      'valid_until': savedType == 'event_pass'
+          ? now.add(Duration(days: days)).toIso8601String().substring(0, 10)
           : null,
-      'status': benefitType == 'membership_extension' ? 'applied' : 'available',
+      'event_date': null,
+      'membership_ends_on_after': savedType == 'membership_extension'
+          ? now.add(Duration(days: days)).toIso8601String().substring(0, 10)
+          : null,
+      'status': savedType == 'membership_extension' ? 'applied' : 'available',
       'created_at': now.toIso8601String(),
       'first_name': client['first_name'],
       'last_name': client['last_name'],
@@ -543,6 +588,16 @@ class FakeAuthRepository implements AuthRepository {
       'created_by_name': 'Administrador',
     };
     _demoCourtesyPasses.add(item);
+    if (saveForReuse && templateId == null) {
+      _demoBenefitTemplates.add({
+        'id': 'demo-template-${_demoBenefitTemplates.length + 1}',
+        'title': savedTitle,
+        'description': savedDescription,
+        'benefit_type': savedType,
+        'duration_days': days,
+        'active': true,
+      });
+    }
     return Map<String, dynamic>.from(item);
   }
 

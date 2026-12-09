@@ -567,21 +567,15 @@ class GymAnnouncementCreate(BaseModel):
 
 class CourtesyPassCreate(BaseModel):
     client_id: uuid.UUID
-    title: str = Field(min_length=1, max_length=100)
+    template_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, max_length=100)
     description: str = Field(default='', max_length=500)
-    benefit_type: Literal['membership_extension', 'event_pass']
+    benefit_type: Literal['membership_extension', 'event_pass'] | None = None
+    duration_days: int | None = Field(default=None, ge=1, le=365)
+    save_for_reuse: bool = False
+    # Kept temporarily so an already-installed app can still assign benefits.
     extra_days: int = Field(default=0, ge=0, le=365)
     event_date: date | None = None
-
-    @field_validator('extra_days')
-    @classmethod
-    def validate_pass_details(cls, value: int, info) -> int:
-        benefit_type = info.data.get('benefit_type')
-        if benefit_type == 'membership_extension' and value < 1:
-            raise ValueError('El pase debe agregar al menos un día.')
-        if benefit_type == 'event_pass' and value != 0:
-            raise ValueError('Un pase de evento no cambia la vigencia de la membresía.')
-        return value
 
 
 class ClientNotificationPreferencesUpdate(BaseModel):
@@ -3888,7 +3882,7 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
                 g.timezone, g.name AS gym_name, g.address AS gym_address,
                 g.phone AS gym_phone, g.opening_hours AS gym_opening_hours,
                 p.name AS plan_name, m.starts_on AS membership_started_on,
-                m.ends_on AS membership_ends_on,
+                coalesce(m.ends_on, registry.payment_due_on) AS membership_ends_on,
                 registry.payment_due_on,
                 concat_ws(' ', t.first_name, t.last_name) AS trainer_name,
                 t.profile_photo_storage_key AS trainer_profile_photo_storage_key,
@@ -3903,7 +3897,8 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
             FROM users u JOIN gyms g ON g.id = u.gym_id
             LEFT JOIN client_profiles cp ON cp.user_id = u.id
             LEFT JOIN client_member_registry registry ON registry.id = cp.member_registry_id
-            LEFT JOIN LATERAL (SELECT plan_id, starts_on, ends_on FROM memberships WHERE client_id = u.id AND status = 'active' ORDER BY ends_on DESC LIMIT 1) m ON true
+            LEFT JOIN LATERAL (SELECT plan_id, starts_on, ends_on FROM memberships
+                WHERE client_id = u.id ORDER BY ends_on DESC LIMIT 1) m ON true
             LEFT JOIN membership_plans p ON p.id = m.plan_id
             LEFT JOIN LATERAL (SELECT trainer_id FROM trainer_client_assignments WHERE client_id = u.id AND ends_at IS NULL LIMIT 1) tca ON true
             LEFT JOIN users t ON t.id = tca.trainer_id
@@ -4931,8 +4926,18 @@ def admin_dashboard(admin: dict = Depends(active_admin)) -> dict:
               WHERE r.gym_id = %s AND r.active) AS routines,
             (SELECT count(*) FROM users WHERE gym_id = %s AND role IN ('trainer', 'admin') AND status = 'pending') AS pending_requests,
             (SELECT count(*) FROM attendance a JOIN gyms g ON g.id = a.gym_id
-              WHERE a.gym_id = %s AND a.local_date = (now() AT TIME ZONE g.timezone)::date) AS attendance_today""",
-            (admin['gym_id'], admin['gym_id'], admin['gym_id'], admin['gym_id'], admin['gym_id'])).fetchone()
+              WHERE a.gym_id = %s AND a.local_date = (now() AT TIME ZONE g.timezone)::date) AS attendance_today,
+            (SELECT count(*) FROM users u JOIN gyms g ON g.id = u.gym_id
+              LEFT JOIN LATERAL (SELECT ends_on FROM memberships
+                WHERE client_id = u.id ORDER BY ends_on DESC LIMIT 1) m ON true
+              LEFT JOIN client_profiles cp ON cp.user_id = u.id
+              LEFT JOIN client_member_registry registry ON registry.id = cp.member_registry_id
+              WHERE u.gym_id = %s AND u.role = 'client'
+                AND u.status IN ('active', 'active_no_onboarding')
+                AND coalesce(m.ends_on, registry.payment_due_on)
+                    < (now() AT TIME ZONE g.timezone)::date) AS overdue_memberships""",
+            (admin['gym_id'], admin['gym_id'], admin['gym_id'], admin['gym_id'],
+             admin['gym_id'], admin['gym_id'])).fetchone()
         window = conn.execute("SELECT (now() AT TIME ZONE timezone)::date AS today FROM gyms WHERE id = %s",
                               (admin['gym_id'],)).fetchone()['today']
         attendance = conn.execute("""SELECT local_date, count(*) AS total FROM attendance
@@ -4966,17 +4971,25 @@ def admin_users(search: str = Query(default='', max_length=100),
                 u.deactivated_at, u.reactivation_until,
                 COALESCE(cp.trainer_reassignment_required, false) AS trainer_reassignment_required,
                 concat_ws(' ', a.first_name, a.last_name) AS deactivated_by,
-                p.name AS membership_plan, m.ends_on AS membership_ends_on, tp.specialty,
+                p.id AS membership_plan_id, p.name AS membership_plan,
+                coalesce(m.ends_on, registry.payment_due_on) AS membership_ends_on,
+                (coalesce(m.ends_on, registry.payment_due_on) IS NOT NULL AND
+                 coalesce(m.ends_on, registry.payment_due_on)
+                    < (now() AT TIME ZONE g.timezone)::date) AS membership_overdue,
+                tp.specialty,
                 (SELECT count(*) FROM trainer_client_assignments tca WHERE tca.trainer_id = u.id AND tca.ends_at IS NULL) AS assigned_clients,
                 current_trainer.id AS trainer_id, current_trainer.name AS trainer_name,
                 current_routine.name AS routine_name
             FROM users u
+            JOIN gyms g ON g.id = u.gym_id
             LEFT JOIN users a ON a.id = u.deactivated_by
             LEFT JOIN LATERAL (SELECT id, plan_id, ends_on FROM memberships
               WHERE client_id = u.id ORDER BY ends_on DESC LIMIT 1) m ON true
             LEFT JOIN membership_plans p ON p.id = m.plan_id
             LEFT JOIN trainer_profiles tp ON tp.user_id = u.id
             LEFT JOIN client_profiles cp ON cp.user_id = u.id
+            LEFT JOIN client_member_registry registry
+              ON registry.id = cp.member_registry_id
             LEFT JOIN LATERAL (
                 SELECT t.id, concat_ws(' ', t.first_name, t.last_name) AS name
                 FROM trainer_client_assignments tca
@@ -4998,6 +5011,8 @@ def admin_users(search: str = Query(default='', max_length=100),
         user['profile_photo_url'] = _signed_profile_photo(
             user.pop('profile_photo_storage_key', None))
         user['id'] = str(user['id'])
+        user['membership_plan_id'] = (
+            str(user['membership_plan_id']) if user['membership_plan_id'] else None)
         results.append(user)
     return results
 
@@ -5494,6 +5509,10 @@ class PlanUpdate(BaseModel):
         return value
 
 
+class ManualMembershipPaymentCreate(BaseModel):
+    plan_id: uuid.UUID
+
+
 @app.post('/api/v1/admin/membership-plans', status_code=201)
 def create_plan(payload: PlanUpdate, admin: dict = Depends(active_admin)) -> dict:
     with pool.connection() as conn:
@@ -5536,11 +5555,114 @@ def update_plan(plan_id: uuid.UUID, payload: PlanUpdate, admin: dict = Depends(a
     return row
 
 
+@app.post('/api/v1/admin/clients/{client_id}/membership-payment', status_code=201)
+def record_manual_membership_payment(
+        client_id: uuid.UUID,
+        payload: ManualMembershipPaymentCreate,
+        admin: dict = Depends(active_admin)) -> dict:
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            client = cur.execute("""SELECT u.id, u.first_name, u.gym_id,
+                    cp.member_registry_id
+                FROM users u
+                LEFT JOIN client_profiles cp ON cp.user_id = u.id
+                WHERE u.id = %s AND u.gym_id = %s AND u.role = 'client'
+                  AND u.status IN ('active', 'active_no_onboarding')
+                FOR UPDATE OF u""",
+                (client_id, admin['gym_id'])).fetchone()
+            if client is None:
+                raise _problem(404, 'CLIENT_NOT_FOUND',
+                               'No encontramos un socio activo con esa cuenta.')
+
+            plan = cur.execute("""SELECT id, name, price_mxn, duration_days
+                FROM membership_plans
+                WHERE id = %s AND gym_id = %s AND active = true""",
+                (payload.plan_id, admin['gym_id'])).fetchone()
+            if plan is None:
+                raise _problem(404, 'PLAN_NOT_FOUND',
+                               'El plan seleccionado ya no está disponible.')
+            if plan['duration_days'] is None or plan['price_mxn'] is None:
+                raise _problem(409, 'PLAN_NOT_CONFIGURED',
+                               'Configura primero el precio y la duración de este plan.')
+
+            today = cur.execute("""SELECT (now() AT TIME ZONE timezone)::date AS today
+                FROM gyms WHERE id = %s""", (admin['gym_id'],)).fetchone()['today']
+            previous = cur.execute("""SELECT ends_on FROM memberships
+                WHERE client_id = %s AND status IN ('active', 'expired')
+                ORDER BY ends_on DESC LIMIT 1 FOR UPDATE""",
+                (client_id,)).fetchone()
+            if client['member_registry_id']:
+                registry_due = cur.execute("""SELECT payment_due_on AS ends_on
+                    FROM client_member_registry WHERE id = %s FOR UPDATE""",
+                    (client['member_registry_id'],)).fetchone()
+                if registry_due and registry_due['ends_on'] and (
+                        previous is None or previous['ends_on'] is None or
+                        registry_due['ends_on'] > previous['ends_on']):
+                    previous = registry_due
+            starts_on = today
+            if previous and previous['ends_on'] >= today:
+                starts_on = previous['ends_on'] + timedelta(days=1)
+            ends_on = starts_on + timedelta(days=plan['duration_days'] - 1)
+
+            cur.execute("UPDATE memberships SET status = 'expired' "
+                        "WHERE client_id = %s AND status = 'active'", (client_id,))
+            membership = cur.execute("""INSERT INTO memberships
+                    (client_id, plan_id, starts_on, ends_on, registered_by)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id""",
+                (client_id, plan['id'], starts_on, ends_on, admin['id'])).fetchone()
+
+            payment = cur.execute("""INSERT INTO membership_payment_records
+                    (gym_id, client_id, membership_id, plan_id, recorded_by,
+                     amount_mxn, payment_method, period_starts_on, period_ends_on)
+                VALUES (%s, %s, %s, %s, %s, %s, 'manual', %s, %s)
+                RETURNING id, recorded_at""",
+                (admin['gym_id'], client_id, membership['id'], plan['id'],
+                 admin['id'], plan['price_mxn'], starts_on, ends_on)).fetchone()
+
+            if client['member_registry_id']:
+                cur.execute("""UPDATE client_member_registry
+                    SET payment_due_on = %s, updated_at = now()
+                    WHERE id = %s""", (ends_on, client['member_registry_id']))
+
+            cur.execute("""INSERT INTO notifications (user_id, kind, title, body, payload)
+                VALUES (%s, 'membership_payment', 'Membresía renovada', %s, %s)""",
+                (client_id,
+                 f"Tu pago fue registrado. Tu plan {plan['name']} vence el {ends_on.isoformat()}.",
+                 Jsonb({'membership_id': str(membership['id']),
+                        'membership_ends_on': ends_on.isoformat()})))
+            cur.execute("""INSERT INTO account_audit_events
+                (gym_id, actor_id, subject_id, event_type, details)
+                VALUES (%s, %s, %s, 'membership_payment_recorded_manually', %s)""",
+                (admin['gym_id'], admin['id'], client_id, Jsonb({
+                    'payment_id': str(payment['id']),
+                    'membership_id': str(membership['id']),
+                    'plan_id': str(plan['id']),
+                    'plan_name': plan['name'],
+                    'amount_mxn': str(plan['price_mxn']),
+                    'period_starts_on': starts_on.isoformat(),
+                    'period_ends_on': ends_on.isoformat(),
+                })))
+
+    return {
+        'payment_id': str(payment['id']),
+        'membership_id': str(membership['id']),
+        'client_id': str(client_id),
+        'plan_id': str(plan['id']),
+        'plan_name': plan['name'],
+        'amount_mxn': float(plan['price_mxn']),
+        'membership_starts_on': starts_on.isoformat(),
+        'membership_ends_on': ends_on.isoformat(),
+        'recorded_at': payment['recorded_at'].isoformat(),
+    }
+
+
 @app.get('/api/v1/admin/courtesy-passes')
 def get_courtesy_passes(admin: dict = Depends(active_admin)) -> list[dict]:
     with pool.connection() as conn:
         rows = conn.execute("""SELECT p.id, p.client_id, p.title, p.description,
-                p.benefit_type, p.extra_days, p.event_date, p.membership_ends_on_after,
+                p.benefit_type, p.extra_days, p.valid_for_days, p.valid_until,
+                p.event_date, p.membership_ends_on_after,
                 p.status, p.created_at,
                 u.first_name, u.last_name, u.member_number,
                 concat_ws(' ', a.first_name, a.last_name) AS created_by_name
@@ -5551,23 +5673,53 @@ def get_courtesy_passes(admin: dict = Depends(active_admin)) -> list[dict]:
             ORDER BY p.created_at DESC LIMIT 300""", (admin['gym_id'],)).fetchall()
     return [{**row,
              'id': str(row['id']), 'client_id': str(row['client_id']),
+             'valid_until': row['valid_until'].isoformat() if row['valid_until'] else None,
              'event_date': row['event_date'].isoformat() if row['event_date'] else None,
              'membership_ends_on_after': row['membership_ends_on_after'].isoformat()
                  if row['membership_ends_on_after'] else None,
              'created_at': row['created_at'].isoformat()} for row in rows]
 
 
+@app.get('/api/v1/admin/benefit-templates')
+def get_benefit_templates(admin: dict = Depends(active_admin)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT id, title, description, benefit_type,
+                duration_days, active, created_at
+            FROM admin_benefit_templates
+            WHERE gym_id = %s AND active = true
+            ORDER BY title""", (admin['gym_id'],)).fetchall()
+    return [{**row, 'id': str(row['id']), 'created_at': row['created_at'].isoformat()}
+            for row in rows]
+
+
 @app.post('/api/v1/admin/courtesy-passes', status_code=201)
 def create_courtesy_pass(payload: CourtesyPassCreate,
                          admin: dict = Depends(active_admin)) -> dict:
-    title = payload.title.strip()
-    description = payload.description.strip()
+    template = None
+    if payload.template_id is not None:
+        with pool.connection() as conn:
+            template = conn.execute("""SELECT id, title, description, benefit_type,
+                    duration_days FROM admin_benefit_templates
+                WHERE id = %s AND gym_id = %s AND active = true""",
+                (payload.template_id, admin['gym_id'])).fetchone()
+        if template is None:
+            raise _problem(404, 'BENEFIT_TEMPLATE_NOT_FOUND',
+                           'La promoción guardada ya no está disponible.')
+
+    title = (template['title'] if template else payload.title or '').strip()
+    description = template['description'] if template else payload.description.strip()
+    benefit_type = template['benefit_type'] if template else payload.benefit_type
+    duration_days = (template['duration_days'] if template else
+                     payload.duration_days or payload.extra_days or 7)
+    legacy_event_date = (payload.event_date if template is None and
+                         payload.duration_days is None and
+                         benefit_type == 'event_pass' else None)
     if not title:
         raise _problem(422, 'PASS_TITLE_REQUIRED', 'Escribe el nombre del pase.')
-    if payload.benefit_type == 'membership_extension' and payload.extra_days < 1:
-        raise _problem(422, 'PASS_DAYS_REQUIRED', 'Elige cuántos días agregar.')
-    if payload.benefit_type == 'event_pass' and payload.extra_days != 0:
-        raise _problem(422, 'EVENT_PASS_INVALID_DAYS', 'El pase de evento no cambia la membresía.')
+    if benefit_type is None:
+        raise _problem(422, 'PASS_TYPE_REQUIRED', 'Elige el tipo de beneficio.')
+    if duration_days < 1 or duration_days > 365:
+        raise _problem(422, 'PASS_DAYS_REQUIRED', 'Elige una vigencia de 1 a 365 días.')
 
     with pool.connection() as conn:
         with conn.cursor() as cur:
@@ -5578,9 +5730,12 @@ def create_courtesy_pass(payload: CourtesyPassCreate,
             if client is None:
                 raise _problem(404, 'PASS_CLIENT_NOT_FOUND', 'El socio no está activo en este gimnasio.')
 
+            today = cur.execute("""SELECT (now() AT TIME ZONE timezone)::date AS today
+                FROM gyms WHERE id = %s""", (admin['gym_id'],)).fetchone()['today']
             membership_end = None
+            valid_until = None
             status = 'available'
-            if payload.benefit_type == 'membership_extension':
+            if benefit_type == 'membership_extension':
                 membership = cur.execute("""SELECT id, ends_on FROM memberships
                     WHERE client_id = %s AND status IN ('active', 'expired')
                     ORDER BY ends_on DESC LIMIT 1 FOR UPDATE""",
@@ -5588,37 +5743,52 @@ def create_courtesy_pass(payload: CourtesyPassCreate,
                 if membership is None:
                     raise _problem(409, 'PASS_MEMBERSHIP_REQUIRED',
                                    'Primero asigna una membresía al socio para agregar días extra.')
-                today = cur.execute("""SELECT (now() AT TIME ZONE timezone)::date AS today
-                    FROM gyms WHERE id = %s""", (admin['gym_id'],)).fetchone()['today']
-                membership_end = max(membership['ends_on'], today) + timedelta(days=payload.extra_days)
+                membership_end = max(membership['ends_on'], today) + timedelta(days=duration_days)
                 cur.execute("""UPDATE memberships SET ends_on = %s, status = 'active'
                     WHERE id = %s""", (membership_end, membership['id']))
                 status = 'applied'
+            else:
+                if legacy_event_date is None:
+                    valid_until = today + timedelta(days=duration_days - 1)
+
+            template_id = payload.template_id
+            if payload.save_for_reuse and template_id is None:
+                template_id = cur.execute("""INSERT INTO admin_benefit_templates
+                        (gym_id, created_by, title, description, benefit_type, duration_days)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id""",
+                    (admin['gym_id'], admin['id'], title, description,
+                     benefit_type, duration_days)).fetchone()['id']
 
             benefit = cur.execute("""INSERT INTO client_courtesy_passes
                     (gym_id, client_id, created_by, title, description, benefit_type,
-                     extra_days, event_date, membership_ends_on_after, status)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     extra_days, event_date, membership_ends_on_after, status,
+                     template_id, valid_for_days, valid_until)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, created_at""",
                 (admin['gym_id'], client['id'], admin['id'], title, description,
-                 payload.benefit_type, payload.extra_days, payload.event_date,
-                 membership_end, status)).fetchone()
+                 benefit_type, duration_days if benefit_type == 'membership_extension' else 0,
+                 legacy_event_date, membership_end, status, template_id,
+                 duration_days if benefit_type == 'event_pass' and legacy_event_date is None else None,
+                 valid_until)).fetchone()
 
-            body = (f'{title}: agregamos {payload.extra_days} días a tu membresía. '
+            body = (f'{title}: agregamos {duration_days} días a tu membresía. '
                     f'Ahora vence el {membership_end.isoformat()}.') if membership_end else (
-                    f'Tienes un pase para {title}.' +
-                    (f' Fecha: {payload.event_date.isoformat()}.' if payload.event_date else ''))
+                    (f'Tienes un pase para {title}. Fecha: {legacy_event_date.isoformat()}.'
+                     if legacy_event_date else
+                     f'Tienes un pase para {title}, válido durante {duration_days} días.') +
+                    (f' Motivo: {description}' if description else ''))
             cur.execute("""INSERT INTO notifications (user_id, kind, title, body, payload)
                 VALUES (%s, 'benefit_pass', %s, %s, %s)""",
                 (client['id'], 'Te asignaron un beneficio', body,
-                 Jsonb({'pass_id': str(benefit['id']), 'benefit_type': payload.benefit_type})))
+                 Jsonb({'pass_id': str(benefit['id']), 'benefit_type': benefit_type})))
             cur.execute("""INSERT INTO account_audit_events
                 (gym_id, actor_id, subject_id, event_type, details)
                 VALUES (%s, %s, %s, 'courtesy_pass_assigned', %s)""",
                 (admin['gym_id'], admin['id'], client['id'], Jsonb({
                     'pass_id': str(benefit['id']), 'title': title,
-                    'benefit_type': payload.benefit_type,
-                    'extra_days': payload.extra_days,
+                    'benefit_type': benefit_type,
+                    'duration_days': duration_days,
                     'membership_ends_on_after': membership_end.isoformat()
                         if membership_end else None,
                 })))
@@ -5626,8 +5796,11 @@ def create_courtesy_pass(payload: CourtesyPassCreate,
     return {
         'id': str(benefit['id']), 'client_id': str(client['id']),
         'title': title, 'description': description,
-        'benefit_type': payload.benefit_type, 'extra_days': payload.extra_days,
-        'event_date': payload.event_date.isoformat() if payload.event_date else None,
+        'benefit_type': benefit_type,
+        'extra_days': duration_days if benefit_type == 'membership_extension' else 0,
+        'valid_for_days': duration_days if benefit_type == 'event_pass' and legacy_event_date is None else None,
+        'valid_until': valid_until.isoformat() if valid_until else None,
+        'event_date': legacy_event_date.isoformat() if legacy_event_date else None,
         'membership_ends_on_after': membership_end.isoformat() if membership_end else None,
         'status': status, 'created_at': benefit['created_at'].isoformat(),
         'first_name': client['first_name'],

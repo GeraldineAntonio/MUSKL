@@ -80,24 +80,36 @@ class AuthController extends ChangeNotifier {
           {String search = '', String? role, String? status}) =>
       repository.getAdminUsers(search: search, role: role, status: status);
 
+  Future<Map<String, dynamic>> recordAdminMembershipPayment({
+    required String clientId,
+    required String planId,
+  }) =>
+      repository.recordAdminMembershipPayment(
+          clientId: clientId, planId: planId);
+
   Future<List<Map<String, dynamic>>> adminCourtesyPasses() =>
       repository.getAdminCourtesyPasses();
 
+  Future<List<Map<String, dynamic>>> adminBenefitTemplates() =>
+      repository.getAdminBenefitTemplates();
+
   Future<Map<String, dynamic>> createAdminCourtesyPass({
     required String clientId,
-    required String title,
-    required String description,
-    required String benefitType,
-    required int extraDays,
-    DateTime? eventDate,
+    String? templateId,
+    String? title,
+    String? description,
+    String? benefitType,
+    int? durationDays,
+    bool saveForReuse = false,
   }) =>
       repository.createAdminCourtesyPass(
         clientId: clientId,
+        templateId: templateId,
         title: title,
         description: description,
         benefitType: benefitType,
-        extraDays: extraDays,
-        eventDate: eventDate,
+        durationDays: durationDays,
+        saveForReuse: saveForReuse,
       );
 
   Future<List<Map<String, dynamic>>> announcementRecipients() =>

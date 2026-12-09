@@ -927,6 +927,104 @@ class AdminMemberDetailScreen extends StatefulWidget {
 
 class _AdminMemberDetailScreenState extends State<AdminMemberDetailScreen> {
   bool _assigningTrainer = false;
+  bool _registeringPayment = false;
+  late String _displayPlan;
+  late String _displayMembershipEndsOn;
+
+  @override
+  void initState() {
+    super.initState();
+    _displayPlan = widget.plan;
+    _displayMembershipEndsOn = widget.membershipEndsOn;
+  }
+
+  Future<void> _registerManualPayment() async {
+    if (widget.userId == null ||
+        widget.userId!.isEmpty ||
+        _registeringPayment) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No se encontró la cuenta de este socio.')));
+      return;
+    }
+    setState(() => _registeringPayment = true);
+    try {
+      final plans = (await authController.adminPlans())
+          .where((plan) =>
+              plan['active'] == true &&
+              plan['duration_days'] != null &&
+              plan['price_mxn'] != null)
+          .toList();
+      if (!mounted) return;
+      if (plans.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('No hay planes activos para renovar la membresía.')));
+        return;
+      }
+      final plan = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context,
+        builder: (sheetContext) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const ListTile(title: Text('SELECCIONA EL PLAN PAGADO')),
+              for (final option in plans)
+                ListTile(
+                  leading:
+                      const Icon(Icons.card_membership, color: AppColors.red),
+                  title: Text(option['name'].toString()),
+                  subtitle: Text(
+                      '\$${option['price_mxn']} MXN · ${option['duration_days']} días'),
+                  onTap: () => Navigator.pop(sheetContext, option),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (plan == null || !mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('¿Confirmar pago recibido?'),
+          content: Text(
+            'Se registrará un pago manual de \$${plan['price_mxn']} MXN para el plan ${plan['name']} y se renovará la membresía por ${plan['duration_days']} días. Continúa solo si ya recibiste el pago.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Sí, pago recibido'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final payment = await authController.recordAdminMembershipPayment(
+        clientId: widget.userId!,
+        planId: plan['id'].toString(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _displayPlan =
+            payment['plan_name']?.toString() ?? plan['name'].toString();
+        _displayMembershipEndsOn =
+            payment['membership_ends_on']?.toString() ?? '';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+            'Pago registrado. Nueva fecha de vencimiento: ${_displayMembershipEndsOn.isEmpty ? '—' : _membershipExpiryLabel(_displayMembershipEndsOn)}.'),
+      ));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo registrar el pago: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _registeringPayment = false);
+    }
+  }
 
   Future<void> _assignTrainer() async {
     final clientId = widget.userId;
@@ -1100,12 +1198,31 @@ class _AdminMemberDetailScreenState extends State<AdminMemberDetailScreen> {
         if (widget.role == 'client')
           _profileDetailGroup('MEMBRESÍA', [
             _profileDetail('Plan',
-                widget.plan.isEmpty ? 'Sin plan registrado' : widget.plan,
+                _displayPlan.isEmpty ? 'Sin plan registrado' : _displayPlan,
                 icon: Icons.card_membership),
             _profileDetail(
-                'Vencimiento', _membershipExpiryLabel(widget.membershipEndsOn),
+                'Vencimiento', _membershipExpiryLabel(_displayMembershipEndsOn),
                 icon: Icons.event_available_outlined),
           ]),
+        if (widget.role == 'client' && !widget.deactivated) ...[
+          const SizedBox(height: 12),
+          MusklButton(
+            label: _registeringPayment
+                ? 'Registrando pago…'
+                : 'Registrar pago recibido',
+            icon: Icons.payments_outlined,
+            loading: _registeringPayment,
+            onPressed: _registeringPayment ? null : _registerManualPayment,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              'Registro manual por ahora. Al confirmar, se guardará el pago y se actualizará el vencimiento.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+            ),
+          ),
+        ],
         _profileDetailGroup('CONTACTO', [
           _profileDetail('Correo electrónico', widget.email,
               icon: Icons.mail_outline),

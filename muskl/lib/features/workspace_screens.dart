@@ -2148,31 +2148,23 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
     if (!_controller.value.isInitialized) {
       return const CircularProgressIndicator(color: AppColors.red);
     }
-    final videoSize = _controller.value.size;
+    final aspectRatio = _controller.value.aspectRatio;
     return Stack(
-      fit: StackFit.expand,
+      fit: StackFit.passthrough,
       alignment: Alignment.center,
       children: [
-        FittedBox(
-          fit: BoxFit.cover,
-          clipBehavior: Clip.hardEdge,
-          child: SizedBox(
-            width: videoSize.width,
-            height: videoSize.height,
-            child: VideoPlayer(_controller),
-          ),
+        AspectRatio(
+          aspectRatio: aspectRatio > 0 ? aspectRatio : 16 / 9,
+          child: VideoPlayer(_controller),
         ),
-        Center(
-          child: IconButton.filledTonal(
-            tooltip: _controller.value.isPlaying
-                ? 'Pausar video'
-                : 'Reproducir video',
-            onPressed: () => _controller.value.isPlaying
-                ? _controller.pause()
-                : _controller.play(),
-            icon: Icon(
-                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
-          ),
+        IconButton.filledTonal(
+          tooltip:
+              _controller.value.isPlaying ? 'Pausar video' : 'Reproducir video',
+          onPressed: () => _controller.value.isPlaying
+              ? _controller.pause()
+              : _controller.play(),
+          icon: Icon(
+              _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
         ),
       ],
     );
@@ -2263,23 +2255,28 @@ class _ExerciseDetailScreenState extends State<ExerciseDetailScreen> {
                 borderRadius: BorderRadius.circular(20),
                 child: Container(
                   width: double.infinity,
-                  height: 220,
                   color: AppColors.surface,
                   alignment: Alignment.center,
                   child: widget.mediaUrl.isEmpty
-                      ? const Icon(Icons.fitness_center,
-                          size: 70, color: AppColors.red)
+                      ? const SizedBox(
+                          width: double.infinity,
+                          height: 220,
+                          child: Icon(Icons.fitness_center,
+                              size: 70, color: AppColors.red),
+                        )
                       : widget.mediaMime.startsWith('video/')
                           ? _ExerciseVideo(url: widget.mediaUrl)
-                          : Image.network(
-                              widget.mediaUrl,
+                          : SizedBox(
                               width: double.infinity,
                               height: 220,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Icon(
-                                  Icons.broken_image_outlined,
-                                  size: 64,
-                                  color: AppColors.textMuted),
+                              child: Image.network(
+                                widget.mediaUrl,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => Icon(
+                                    Icons.broken_image_outlined,
+                                    size: 64,
+                                    color: AppColors.textMuted),
+                              ),
                             ),
                 ),
               ),
@@ -6752,7 +6749,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 (m, day) => (day['total'] as num).toInt() > m
                     ? (day['total'] as num).toInt()
                     : m);
-            final pending = (stats['pending_requests'] as num? ?? 0).toInt();
+            final pendingStaff =
+                (stats['pending_requests'] as num? ?? 0).toInt();
+            final pendingAdminDeactivations =
+                (stats['pending_admin_deactivation_requests'] as num? ?? 0)
+                    .toInt();
+            final pending = pendingStaff + pendingAdminDeactivations;
             final overdueMembers =
                 (stats['overdue_memberships'] as num? ?? 0).toInt();
             return Column(
@@ -6760,7 +6762,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 children: [
                   if (pending > 0)
                     InkWell(
-                      onTap: () => context.push('/admin/requests'),
+                      onTap: () => context.push(pendingAdminDeactivations > 0
+                          ? '/admin/requests?section=admin'
+                          : '/admin/requests'),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -8089,6 +8093,33 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   void _showLocalMessage(String message) => ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(message)));
 
+  Future<void> _requestOwnDeactivation() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Solicitar baja de administrador'),
+        content: const Text(
+            'La solicitud deberá ser autorizada por todos los demás administradores activos del gimnasio. Mientras tanto, tu cuenta seguirá funcionando.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Enviar solicitud')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await authController.requestAdminDeactivation();
+      _showLocalMessage(
+          'Solicitud enviada. Los demás administradores deben aprobarla en Solicitudes.');
+    } catch (error) {
+      _showLocalMessage('No se pudo solicitar la baja: $error');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => WorkspacePage(
       title: 'Ajustes admin',
@@ -8161,6 +8192,11 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             '${_invites.where((i) => i['revoked_at'] == null && i['used_at'] == null).length} código(s) activo(s)',
             Icons.key_outlined,
             onTap: _manageCodes),
+        _setting(
+            'Solicitar baja de administrador',
+            'Requiere aprobación de los demás administradores',
+            Icons.admin_panel_settings_outlined,
+            onTap: _requestOwnDeactivation),
         _setting('Cambiar contraseña', 'Actualiza tus credenciales',
             Icons.lock_outline,
             onTap: () => context.push('/admin/password')),
@@ -8826,7 +8862,7 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
         selected: 4,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 MusklCard(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -9459,7 +9495,8 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
 }
 
 class AdminRequestsScreen extends StatefulWidget {
-  const AdminRequestsScreen({super.key});
+  const AdminRequestsScreen({super.key, this.initialSection = 0});
+  final int initialSection;
   @override
   State<AdminRequestsScreen> createState() => _AdminRequestsScreenState();
 }
@@ -9467,7 +9504,11 @@ class AdminRequestsScreen extends StatefulWidget {
 class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
   late Future<List<Map<String, dynamic>>> _requests;
   late Future<List<Map<String, dynamic>>> _deletionRequests;
-  bool _showDeletions = false;
+  late Future<List<Map<String, dynamic>>> _adminDeactivationRequests;
+  late int _requestSection = widget.initialSection;
+
+  bool get _showDeletions => _requestSection == 1;
+  bool get _showAdminDeactivations => _requestSection == 2;
 
   @override
   void initState() {
@@ -9478,6 +9519,7 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
   void _reload() {
     _requests = authController.staffRequests();
     _deletionRequests = authController.accountDeletionRequests();
+    _adminDeactivationRequests = authController.adminDeactivationRequests();
   }
 
   Future<void> _review(Map<String, dynamic> request, bool approved) async {
@@ -9543,6 +9585,29 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
     }
   }
 
+  Future<void> _reviewAdminDeactivation(
+      Map<String, dynamic> request, bool approved) async {
+    try {
+      final result = await authController.reviewAdminDeactivationRequest(
+          requestId: request['id'].toString(), approved: approved);
+      if (!mounted) return;
+      setState(_reload);
+      final completed = result['deactivated'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(!approved
+            ? 'Solicitud de baja de administrador rechazada.'
+            : completed
+                ? 'Solicitud autorizada. La cuenta quedó desactivada.'
+                : 'Autorización registrada. Faltan votos de otros administradores.'),
+      ));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo revisar la solicitud: $error')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => WorkspacePage(
       title: 'Solicitudes',
@@ -9552,16 +9617,24 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
         Wrap(spacing: 8, children: [
           ChoiceChip(
               label: const Text('PERSONAL'),
-              selected: !_showDeletions,
-              onSelected: (_) => setState(() => _showDeletions = false)),
+              selected: _requestSection == 0,
+              onSelected: (_) => setState(() => _requestSection = 0)),
           ChoiceChip(
               label: const Text('BAJAS DE CLIENTES'),
-              selected: _showDeletions,
-              onSelected: (_) => setState(() => _showDeletions = true)),
+              selected: _requestSection == 1,
+              onSelected: (_) => setState(() => _requestSection = 1)),
+          ChoiceChip(
+              label: const Text('BAJA ADMIN'),
+              selected: _requestSection == 2,
+              onSelected: (_) => setState(() => _requestSection = 2)),
         ]),
         const SizedBox(height: 16),
         FutureBuilder<List<Map<String, dynamic>>>(
-          future: _showDeletions ? _deletionRequests : _requests,
+          future: _showAdminDeactivations
+              ? _adminDeactivationRequests
+              : _showDeletions
+                  ? _deletionRequests
+                  : _requests,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
@@ -9573,9 +9646,11 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
             }
             final requests = snapshot.data ?? [];
             if (requests.isEmpty)
-              return Text(_showDeletions
-                  ? 'No hay solicitudes de baja pendientes.'
-                  : 'No hay solicitudes pendientes.');
+              return Text(_showAdminDeactivations
+                  ? 'No hay solicitudes de baja de administrador pendientes.'
+                  : _showDeletions
+                      ? 'No hay solicitudes de baja pendientes.'
+                      : 'No hay solicitudes pendientes.');
             return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -9587,13 +9662,30 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                             Text(
-                                '${request['first_name']} ${request['last_name']}'
+                                (_showAdminDeactivations
+                                        ? request['admin_name']
+                                        : '${request['first_name']} ${request['last_name']}')
+                                    .toString()
                                     .toUpperCase(),
                                 style: const TextStyle(
                                     fontSize: 19, fontWeight: FontWeight.bold)),
-                            Text(_showDeletions
-                                ? 'CLIENTE · ${request['email']} · Socio ${request['member_number'] ?? '—'}'
-                                : '${request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}'),
+                            Text(_showAdminDeactivations
+                                ? 'ADMINISTRADOR · ${request['email']}'
+                                : _showDeletions
+                                    ? 'CLIENTE · ${request['email']} · Socio ${request['member_number'] ?? '—'}'
+                                    : '${request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}'),
+                            if (_showAdminDeactivations) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                  'Aprobaciones: ${request['approvals_count'] ?? 0} de ${request['required_approvals'] ?? 0} administradores activos'),
+                              if (request['is_requester'] == true)
+                                const Text(
+                                    'Tu solicitud espera la decisión de los demás administradores.'),
+                              if (request['is_requester'] != true &&
+                                  request['approved_by_current_admin'] == true)
+                                const Text(
+                                    'Ya registraste tu aprobación; falta que los demás respondan.'),
+                            ],
                             if (_showDeletions &&
                                 request['requested_at'] != null)
                               Text('Solicitada: ${request['requested_at']}',
@@ -9602,10 +9694,14 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                                 request['note'] != null &&
                                 request['note'].toString().isNotEmpty)
                               Text('Motivo: ${request['note']}'),
-                            if (!_showDeletions && request['specialty'] != null)
+                            if (!_showDeletions &&
+                                !_showAdminDeactivations &&
+                                request['specialty'] != null)
                               Text('Especialidad: ${request['specialty']}',
                                   style: TextStyle(color: AppColors.textMuted)),
-                            if (!_showDeletions && request['role'] == 'trainer')
+                            if (!_showDeletions &&
+                                !_showAdminDeactivations &&
+                                request['role'] == 'trainer')
                               for (final rawCertificate
                                   in (request['certifications'] as List? ?? []))
                                 Builder(builder: (context) {
@@ -9623,23 +9719,44 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                                   );
                                 }),
                             const SizedBox(height: 12),
-                            Row(children: [
-                              Expanded(
-                                  child: MusklButton(
-                                      label: 'Rechazar',
-                                      style: MusklButtonStyle.secondary,
-                                      onPressed: () => _showDeletions
-                                          ? _reviewDeletion(request, false)
-                                          : _review(request, false))),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                  child: MusklButton(
-                                      label: 'Aprobar',
-                                      style: MusklButtonStyle.primary,
-                                      onPressed: () => _showDeletions
-                                          ? _reviewDeletion(request, true)
-                                          : _review(request, true))),
-                            ]),
+                            if (_showAdminDeactivations &&
+                                request['is_requester'] != true &&
+                                request['approved_by_current_admin'] != true)
+                              Row(children: [
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Rechazar',
+                                        style: MusklButtonStyle.secondary,
+                                        onPressed: () =>
+                                            _reviewAdminDeactivation(
+                                                request, false))),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Autorizar baja',
+                                        style: MusklButtonStyle.primary,
+                                        onPressed: () =>
+                                            _reviewAdminDeactivation(
+                                                request, true))),
+                              ])
+                            else if (!_showAdminDeactivations)
+                              Row(children: [
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Rechazar',
+                                        style: MusklButtonStyle.secondary,
+                                        onPressed: () => _showDeletions
+                                            ? _reviewDeletion(request, false)
+                                            : _review(request, false))),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Aprobar',
+                                        style: MusklButtonStyle.primary,
+                                        onPressed: () => _showDeletions
+                                            ? _reviewDeletion(request, true)
+                                            : _review(request, true))),
+                              ]),
                           ])),
                     ),
                 ]);

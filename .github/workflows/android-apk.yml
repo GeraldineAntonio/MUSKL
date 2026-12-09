@@ -9,7 +9,7 @@ on:
       - '.github/workflows/android-apk.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -65,12 +65,14 @@ jobs:
           done
       - name: Build installable APK
         env:
+          BUILD_NUMBER: ${{ github.run_number }}
           FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
           FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
         run: >-
           flutter build apk --release
+          --build-number=$((BUILD_NUMBER + 3))
           --dart-define=MUSKL_API_URL=https://muskl-api.onrender.com
           --dart-define=FIREBASE_API_KEY="$FIREBASE_API_KEY"
           --dart-define=FIREBASE_APP_ID="$FIREBASE_APP_ID"
@@ -82,3 +84,11 @@ jobs:
           path: muskl/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Publish latest Android APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-build-${{ github.run_number }}
+          name: MUSKL Android build ${{ github.run_number }}
+          body: APK firmado generado automáticamente desde main.
+          files: muskl/build/app/outputs/flutter-apk/app-release.apk
+          make_latest: true

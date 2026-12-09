@@ -291,7 +291,9 @@ GoRouter buildRouter(AuthController auth) {
           builder: (_, __) => const AccessibilitySettingsScreen()),
       GoRoute(
           path: '/admin/requests',
-          builder: (_, __) => const AdminRequestsScreen()),
+          builder: (_, state) => AdminRequestsScreen(
+              initialSection:
+                  state.uri.queryParameters['section'] == 'admin' ? 2 : 0)),
       GoRoute(
           path: '/admin/register',
           builder: (_, __) => const RegisterScreen(initialRole: 'Admin')),

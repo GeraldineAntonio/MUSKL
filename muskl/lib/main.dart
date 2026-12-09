@@ -87,23 +87,55 @@ class _MusklAppState extends State<MusklApp> {
       final profile = await authController.clientDashboard();
       final birthDate =
           DateTime.tryParse(profile['birth_date']?.toString() ?? '');
+      final membershipStarted =
+          DateTime.tryParse(profile['membership_started_on']?.toString() ?? '');
       final serverToday =
           DateTime.tryParse(profile['today']?.toString() ?? '') ?? today;
-      if (birthDate == null ||
-          birthDate.month != serverToday.month ||
-          birthDate.day != serverToday.day ||
-          authController.session?.userId != session.userId) {
-        return;
+      if (authController.session?.userId != session.userId) return;
+      final serverTodayKey =
+          '${serverToday.year}-${serverToday.month.toString().padLeft(2, '0')}-${serverToday.day.toString().padLeft(2, '0')}';
+      final greetings = <String>[];
+      var anniversaryYears = 0;
+      if (birthDate != null &&
+          birthDate.month == serverToday.month &&
+          birthDate.day == serverToday.day) {
+        final greetingKey = 'birthday_greeting_$userKey';
+        if (await appPreferencesStorage.read(key: greetingKey) !=
+            serverTodayKey) {
+          await appPreferencesStorage.write(
+              key: greetingKey, value: serverTodayKey);
+          greetings.add('cumpleaños');
+        }
       }
-      final greetingKey = 'birthday_greeting_$userKey';
-      if (await appPreferencesStorage.read(key: greetingKey) == todayKey) {
-        return;
+      if (membershipStarted != null &&
+          membershipStarted.isBefore(serverToday) &&
+          membershipStarted.month == serverToday.month &&
+          membershipStarted.day == serverToday.day) {
+        final years = serverToday.year - membershipStarted.year;
+        final anniversaryKey = 'gym_anniversary_greeting_$userKey';
+        if (years > 0 &&
+            await appPreferencesStorage.read(key: anniversaryKey) !=
+                serverTodayKey) {
+          await appPreferencesStorage.write(
+              key: anniversaryKey, value: serverTodayKey);
+          anniversaryYears = years;
+          greetings.add('aniversario');
+        }
       }
-      await appPreferencesStorage.write(key: greetingKey, value: todayKey);
+      if (greetings.isEmpty) return;
       final firstName = (profile['first_name'] ?? '').toString().trim();
+      final anniversaryText =
+          'aniversario de $anniversaryYears ${anniversaryYears == 1 ? 'año' : 'años'} en MUSKL';
+      final greetingText = greetings.length == 2
+          ? '¡Feliz cumpleaños y feliz $anniversaryText!'
+          : greetings.single == 'cumpleaños'
+              ? '¡Feliz cumpleaños!'
+              : '¡Feliz $anniversaryText!';
       birthdayGreetingNotifier.value = firstName.isEmpty
-          ? '¡Feliz cumpleaños! Que tengas un día increíble.'
-          : '¡Feliz cumpleaños, $firstName! Que tengas un día increíble.';
+          ? '$greetingText Que tengas un día increíble.'
+          : greetings.length == 1 && greetings.single == 'cumpleaños'
+              ? '¡Feliz cumpleaños, $firstName! Que tengas un día increíble.'
+              : '$greetingText $firstName. ¡Gracias por entrenar con nosotros!';
     } catch (_) {
       // Birthday effects are optional and must not interrupt app startup.
       _birthdayCheckKey = null;

@@ -3662,7 +3662,7 @@ def _deliver_pending_notification_pushes() -> int:
                             android=messaging.AndroidConfig(
                                 priority='high',
                                 notification=messaging.AndroidNotification(
-                                    channel_id='workout_reminders'))),
+                                    channel_id='muskl_notifications'))),
                             app=app_instance)
                         sent = True
                     except Exception as error:
@@ -3798,7 +3798,7 @@ def _deliver_client_push_reminders() -> int:
                             android=messaging.AndroidConfig(
                                 priority='normal',
                                 notification=messaging.AndroidNotification(
-                                    channel_id='workout_reminders'))),
+                                    channel_id='muskl_notifications'))),
                             app=app_instance)
                         delivered = True
                     except Exception as error:
@@ -5077,7 +5077,7 @@ def send_push_test(user: dict = Depends(current_user)) -> dict:
                 android=messaging.AndroidConfig(
                     priority='high',
                     notification=messaging.AndroidNotification(
-                        channel_id='workout_reminders'))),
+                        channel_id='muskl_notifications'))),
                 app=app_instance)
             sent += 1
         except Exception as error:

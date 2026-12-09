@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../auth/api_auth_repository.dart';
 import '../auth/auth_models.dart';
@@ -11,6 +12,9 @@ import '../auth/auth_models.dart';
 /// This keeps the rest of the app usable in local/demo builds.
 class PushNotificationService {
   PushNotificationService(this._repository);
+
+  static const _nativeNotifications =
+      MethodChannel('mx.muskl.muskl/notifications');
 
   final ApiAuthRepository _repository;
   Future<bool>? _initializing;
@@ -73,12 +77,28 @@ class PushNotificationService {
           ),
         );
       }
+      if (_isIOS) {
+        await FirebaseMessaging.instance
+            .setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+      }
       _tokenSubscription ??= FirebaseMessaging.instance.onTokenRefresh.listen(
         (token) => unawaited(_refreshToken(token)),
       );
       _messageSubscription ??= FirebaseMessaging.onMessage.listen((message) {
         final notification = message.notification;
         if (notification == null) return;
+        if (!_isIOS &&
+            !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android) {
+          unawaited(_showAndroidForegroundNotification(
+            notification.title ?? 'MUSKL',
+            notification.body ?? 'Tienes un aviso nuevo.',
+          ));
+        }
         _foregroundNotifications.add((
           notification.title ?? 'MUSKL',
           notification.body ?? 'Tienes un recordatorio de entrenamiento.',
@@ -87,6 +107,18 @@ class PushNotificationService {
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> _showAndroidForegroundNotification(
+      String title, String body) async {
+    try {
+      await _nativeNotifications.invokeMethod<void>('show', {
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {
+      // El mensaje sigue apareciendo dentro de la app si el canal nativo falla.
     }
   }
 

@@ -52,7 +52,7 @@ Configura un proyecto Firebase con la aplicación Android `mx.muskl.muskl` y Clo
 
 ### Aplicación iOS y APNs
 
-El target iOS usa el bundle ID `mx.muskl.muskl`. Registra ese identificador como aplicación iOS en el mismo proyecto Firebase y crea una clave APNs de Apple; carga el archivo `.p8`, su Key ID y el Team ID en Firebase Console → Configuración del proyecto → Cloud Messaging. En GitHub agrega las Actions variables `FIREBASE_IOS_API_KEY`, `FIREBASE_IOS_APP_ID` y `FIREBASE_IOS_BUNDLE_ID`; `FIREBASE_PROJECT_ID` y `FIREBASE_MESSAGING_SENDER_ID` son compartidas con Android. La clave `.p8` se configura solo en Firebase y no se almacena en el repositorio. El target solicita permiso de notificaciones y registra el token APNs/FCM del dispositivo.
+El target iOS usa el bundle ID `mx.muskl.muskl`. Registra ese identificador como aplicación iOS en el mismo proyecto Firebase y crea una clave APNs de Apple; carga el archivo `.p8`, su Key ID y el Team ID en Firebase Console → Configuración del proyecto → Cloud Messaging. En GitHub agrega las Actions variables `FIREBASE_IOS_API_KEY`, `FIREBASE_IOS_APP_ID` y `FIREBASE_IOS_BUNDLE_ID`; `FIREBASE_PROJECT_ID` y `FIREBASE_MESSAGING_SENDER_ID` son compartidas con Android. La clave `.p8` se configura solo en Firebase y no se almacena en el repositorio. El target solicita permiso de notificaciones y registra el token APNs/FCM del dispositivo. Para que los avisos lleguen desde Render, además es obligatorio configurar allí `FIREBASE_SERVICE_ACCOUNT_JSON` y `FIREBASE_PROJECT_ID`; configurar Firebase solo en la app no permite que el servidor mande los avisos.
 
 Para crear el primer administrador en Neon desde tu computadora, instala los requisitos de `backend/requirements.txt` y ejecuta desde `backend`:
 

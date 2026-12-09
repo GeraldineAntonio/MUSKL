@@ -588,7 +588,7 @@ class _NotificationSettingsScreenState
       UserRole.admin => _adminNav,
       null => _clientNav,
     };
-    final selected = _role == UserRole.trainer ? 4 : 3;
+    final selected = _role == UserRole.client ? 3 : 4;
     return WorkspacePage(
       title: 'Notificaciones',
       kicker: 'PREFERENCIAS',
@@ -780,7 +780,11 @@ class AccessibilitySettingsScreen extends StatelessWidget {
       title: 'Apariencia y texto',
       kicker: 'PERSONALIZA MUSKL',
       items: nav,
-      selected: 3,
+      selected: switch (role) {
+        UserRole.client => 3,
+        UserRole.trainer || UserRole.admin => 4,
+        null => 0,
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -946,6 +950,7 @@ const _adminNav = [
   ('Panel', Icons.dashboard_outlined, '/admin'),
   ('Usuarios', Icons.people_outline, '/admin/users'),
   ('Rutinas', Icons.fitness_center, '/admin/routines'),
+  ('Avisos', Icons.campaign_outlined, '/admin/announcements'),
   ('Ajustes', Icons.settings_outlined, '/admin/settings'),
 ];
 
@@ -7967,7 +7972,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   Widget build(BuildContext context) => WorkspacePage(
       title: 'Ajustes admin',
       items: _adminNav,
-      selected: 3,
+      selected: 4,
       child: Column(children: [
         if (_savingPhoto) const LinearProgressIndicator(),
         MusklCard(
@@ -8016,11 +8021,6 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             Icons.notifications_active_outlined,
             onTap: () =>
                 context.push(_notificationsPath(authController.session?.role))),
-        _setting(
-            'Avisos del gimnasio',
-            'Publica anuncios y elige quién los recibe',
-            Icons.campaign_outlined,
-            onTap: () => context.push('/admin/announcements')),
         _setting('Apariencia y texto', 'Tema y tamaño de letra',
             Icons.text_fields_outlined,
             onTap: () =>
@@ -8075,6 +8075,7 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
   DateTime _startsAt = DateTime.now().add(const Duration(minutes: 1));
   DateTime _expiresAt = DateTime.now().add(const Duration(days: 7));
   bool _saving = false;
+  bool _testingPush = false;
   late Future<List<Map<String, dynamic>>> _recipients;
   late Future<List<Map<String, dynamic>>> _groups;
   late Future<List<Map<String, dynamic>>> _announcements;
@@ -8103,6 +8104,23 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
     if (mounted)
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(value)));
+  }
+
+  Future<void> _testPush() async {
+    if (_testingPush) return;
+    setState(() => _testingPush = true);
+    try {
+      final devices = await authController.sendPushTest();
+      _message(
+          'Prueba enviada a $devices dispositivo(s) de esta cuenta. Revisa la bandeja de notificaciones del teléfono.');
+    } catch (error) {
+      final message = error is AuthException
+          ? error.message
+          : error.toString().replaceFirst('Exception: ', '');
+      _message('No se pudo enviar la prueba push: $message');
+    } finally {
+      if (mounted) setState(() => _testingPush = false);
+    }
   }
 
   List<Map<String, dynamic>> _filteredRecipients(
@@ -8248,7 +8266,7 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
         _announcements = authController.gymAnnouncements();
       });
       _message(result['published'] == true
-          ? 'Aviso publicado y enviado a ${result['recipient_count']} personas.'
+          ? 'Aviso publicado para ${result['recipient_count']} personas. Se preparó para enviar a sus teléfonos.'
           : 'Aviso programado para ${_startsAt.toLocal()}.');
     } catch (e) {
       _message('No se pudo guardar el aviso: $e');
@@ -8285,6 +8303,25 @@ class _AdminAnnouncementsScreenState extends State<AdminAnnouncementsScreen> {
         items: _adminNav,
         selected: 3,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          OutlinedButton.icon(
+            onPressed: _testingPush ? null : _testPush,
+            icon: _testingPush
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.notifications_active_outlined),
+            label: Text(_testingPush
+                ? 'Probando notificaciones…'
+                : 'Probar push en este teléfono'),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'La prueba revisa Firebase y el teléfono de la cuenta admin. Cada destinatario también debe permitir las notificaciones.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+            ),
+          ),
           MusklCard(
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -8655,7 +8692,7 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
         title: 'Gimnasio',
         kicker: 'ADMINISTRACIÓN',
         items: _adminNav,
-        selected: 3,
+        selected: 4,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -8776,7 +8813,7 @@ class _AdminMembershipPlansScreenState
       title: 'Membresías',
       kicker: 'ADMINISTRACIÓN',
       items: _adminNav,
-      selected: 3,
+      selected: 4,
       child: FutureBuilder<List<Map<String, dynamic>>>(
         future: _plans,
         builder: (context, snapshot) {

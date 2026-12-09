@@ -279,6 +279,9 @@ GoRouter buildRouter(AuthController auth) {
           path: '/admin/memberships',
           builder: (_, __) => const AdminMembershipPlansScreen()),
       GoRoute(
+          path: '/admin/benefits',
+          builder: (_, __) => const AdminBenefitPassesScreen()),
+      GoRoute(
           path: '/admin/notifications',
           builder: (_, __) => const NotificationSettingsScreen()),
       GoRoute(
@@ -305,6 +308,8 @@ GoRouter buildRouter(AuthController auth) {
               email: state.uri.queryParameters['email'] ?? '',
               phone: state.uri.queryParameters['phone'] ?? '',
               plan: state.uri.queryParameters['plan'] ?? '',
+              membershipEndsOn:
+                  state.uri.queryParameters['membership_ends_on'] ?? '',
               role: state.uri.queryParameters['role'] ?? 'client',
               status: state.uri.queryParameters['status'] ?? 'active',
               deactivatedBy: state.uri.queryParameters['deactivated_by'] ?? '',

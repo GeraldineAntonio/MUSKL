@@ -331,6 +331,36 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getAdminCourtesyPasses() async {
+    final rows = await _request('GET', '/api/v1/admin/courtesy-passes',
+        authenticated: true) as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> createAdminCourtesyPass({
+    required String clientId,
+    required String title,
+    required String description,
+    required String benefitType,
+    required int extraDays,
+    DateTime? eventDate,
+  }) async {
+    final result = await _request('POST', '/api/v1/admin/courtesy-passes',
+        authenticated: true,
+        body: {
+          'client_id': clientId,
+          'title': title,
+          'description': description,
+          'benefit_type': benefitType,
+          'extra_days': extraDays,
+          if (eventDate != null)
+            'event_date': eventDate.toIso8601String().substring(0, 10),
+        }) as Map;
+    return Map<String, dynamic>.from(result);
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> getAnnouncementRecipients() async {
     final rows = await _request('GET', '/api/v1/admin/announcement-recipients',
         authenticated: true) as List;

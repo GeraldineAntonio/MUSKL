@@ -54,6 +54,15 @@ abstract class AuthRepository {
       String? limitations});
   Future<List<Map<String, dynamic>>> getAdminUsers(
       {String search = '', String? role, String? status});
+  Future<List<Map<String, dynamic>>> getAdminCourtesyPasses();
+  Future<Map<String, dynamic>> createAdminCourtesyPass({
+    required String clientId,
+    required String title,
+    required String description,
+    required String benefitType,
+    required int extraDays,
+    DateTime? eventDate,
+  });
   Future<List<Map<String, dynamic>>> getAnnouncementRecipients();
   Future<List<Map<String, dynamic>>> getAnnouncementGroups();
   Future<List<Map<String, dynamic>>> getGymAnnouncements();
@@ -305,6 +314,7 @@ abstract class AuthRepository {
 class FakeAuthRepository implements AuthRepository {
   static final List<Map<String, dynamic>> _demoAnnouncementGroups = [];
   static final List<Map<String, dynamic>> _demoAnnouncements = [];
+  static final List<Map<String, dynamic>> _demoCourtesyPasses = [];
   // In-memory store of deactivated members for the fake implementation.
   final Map<String, Session> _deactivated = {};
   final Map<DateTime, DateTime> _fakeAttendance = {};
@@ -492,6 +502,49 @@ class FakeAuthRepository implements AuthRepository {
                   .toLowerCase()
                   .contains(search.toLowerCase())))
           .toList();
+
+  @override
+  Future<List<Map<String, dynamic>>> getAdminCourtesyPasses() async =>
+      _demoCourtesyPasses.map((row) => Map<String, dynamic>.from(row)).toList()
+        ..sort((a, b) =>
+            b['created_at'].toString().compareTo(a['created_at'].toString()));
+
+  @override
+  Future<Map<String, dynamic>> createAdminCourtesyPass({
+    required String clientId,
+    required String title,
+    required String description,
+    required String benefitType,
+    required int extraDays,
+    DateTime? eventDate,
+  }) async {
+    final clients = await getAdminUsers(role: 'client');
+    final client = clients.firstWhere((row) => row['id'] == clientId);
+    final now = DateTime.now();
+    final item = <String, dynamic>{
+      'id': 'demo-pass-${_demoCourtesyPasses.length + 1}',
+      'client_id': clientId,
+      'title': title,
+      'description': description,
+      'benefit_type': benefitType,
+      'extra_days': extraDays,
+      'event_date': eventDate?.toIso8601String().substring(0, 10),
+      'membership_ends_on_after': benefitType == 'membership_extension'
+          ? now
+              .add(Duration(days: extraDays))
+              .toIso8601String()
+              .substring(0, 10)
+          : null,
+      'status': benefitType == 'membership_extension' ? 'applied' : 'available',
+      'created_at': now.toIso8601String(),
+      'first_name': client['first_name'],
+      'last_name': client['last_name'],
+      'member_number': client['member_number'],
+      'created_by_name': 'Administrador',
+    };
+    _demoCourtesyPasses.add(item);
+    return Map<String, dynamic>.from(item);
+  }
 
   @override
   Future<List<Map<String, dynamic>>> getAnnouncementRecipients() async =>

@@ -894,6 +894,7 @@ class AdminMemberDetailScreen extends StatefulWidget {
       this.email = '',
       this.phone = '',
       this.plan = '',
+      this.membershipEndsOn = '',
       this.role = 'client',
       this.status = 'active',
       this.deactivatedBy = '',
@@ -909,6 +910,7 @@ class AdminMemberDetailScreen extends StatefulWidget {
       email,
       phone,
       plan,
+      membershipEndsOn,
       role,
       status,
       deactivatedBy,
@@ -1094,9 +1096,16 @@ class _AdminMemberDetailScreenState extends State<AdminMemberDetailScreen> {
                 ),
             ]),
           ],
-          if (widget.plan.isNotEmpty)
-            _profileDetail('Plan', widget.plan, icon: Icons.card_membership),
         ]),
+        if (widget.role == 'client')
+          _profileDetailGroup('MEMBRESÍA', [
+            _profileDetail('Plan',
+                widget.plan.isEmpty ? 'Sin plan registrado' : widget.plan,
+                icon: Icons.card_membership),
+            _profileDetail(
+                'Vencimiento', _membershipExpiryLabel(widget.membershipEndsOn),
+                icon: Icons.event_available_outlined),
+          ]),
         _profileDetailGroup('CONTACTO', [
           _profileDetail('Correo electrónico', widget.email,
               icon: Icons.mail_outline),
@@ -1157,6 +1166,25 @@ class _AdminMemberDetailScreenState extends State<AdminMemberDetailScreen> {
                 }
               }),
       ]));
+}
+
+String _membershipExpiryLabel(String value) {
+  if (value.isEmpty) return 'Sin fecha registrada';
+  final parts = value.split('-');
+  if (parts.length != 3) return value;
+  final year = int.tryParse(parts[0]);
+  final month = int.tryParse(parts[1]);
+  final day = int.tryParse(parts[2].substring(0, 2));
+  if (year == null || month == null || day == null) return value;
+  final expiry = DateTime(year, month, day);
+  final today = DateTime.now();
+  final todayDate = DateTime(today.year, today.month, today.day);
+  final daysLeft = expiry.difference(todayDate).inDays;
+  final formatted =
+      '${day.toString().padLeft(2, '0')}/${month.toString().padLeft(2, '0')}/$year';
+  if (daysLeft < 0) return 'Vencida el $formatted';
+  if (daysLeft == 0) return 'Vence hoy · $formatted';
+  return 'Vence el $formatted · faltan $daysLeft días';
 }
 
 Widget _profileDetailGroup(String title, List<Widget> fields) {

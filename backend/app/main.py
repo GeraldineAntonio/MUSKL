@@ -394,6 +394,10 @@ class AdminDeactivationReview(BaseModel):
     approved: bool
 
 
+class TrainerDeactivationReview(BaseModel):
+    approved: bool
+
+
 class ReassignTrainerRequest(BaseModel):
     client_id: uuid.UUID
     new_trainer_id: uuid.UUID
@@ -4933,6 +4937,8 @@ def admin_dashboard(admin: dict = Depends(active_admin)) -> dict:
             (SELECT count(*) FROM users WHERE gym_id = %s AND role IN ('trainer', 'admin') AND status = 'pending') AS pending_requests,
             (SELECT count(*) FROM admin_deactivation_requests
               WHERE gym_id = %s AND status = 'pending') AS pending_admin_deactivation_requests,
+            (SELECT count(*) FROM trainer_deactivation_requests
+              WHERE gym_id = %s AND status = 'pending') AS pending_trainer_deactivation_requests,
             (SELECT count(*) FROM attendance a JOIN gyms g ON g.id = a.gym_id
               WHERE a.gym_id = %s AND a.local_date = (now() AT TIME ZONE g.timezone)::date) AS attendance_today,
             (SELECT count(*) FROM users u JOIN gyms g ON g.id = u.gym_id
@@ -4945,7 +4951,7 @@ def admin_dashboard(admin: dict = Depends(active_admin)) -> dict:
                 AND coalesce(m.ends_on, registry.payment_due_on)
                     < (now() AT TIME ZONE g.timezone)::date) AS overdue_memberships""",
             (admin['gym_id'], admin['gym_id'], admin['gym_id'], admin['gym_id'],
-             admin['gym_id'], admin['gym_id'], admin['gym_id'])).fetchone()
+             admin['gym_id'], admin['gym_id'], admin['gym_id'], admin['gym_id'])).fetchone()
         window = conn.execute("SELECT (now() AT TIME ZONE timezone)::date AS today FROM gyms WHERE id = %s",
                               (admin['gym_id'],)).fetchone()['today']
         attendance = conn.execute("""SELECT local_date, count(*) AS total FROM attendance
@@ -6013,6 +6019,122 @@ def request_admin_deactivation(admin: dict = Depends(active_admin)) -> dict:
     return {'id': str(request['id']), 'status': 'pending',
             'required_approvals': other_admins,
             'requested_at': request['requested_at'].isoformat()}
+
+
+@app.post('/api/v1/trainer/deactivation-requests', status_code=201)
+def request_trainer_deactivation(trainer: dict = Depends(active_trainer)) -> dict:
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            requester = cur.execute("""SELECT id FROM users
+                WHERE id = %s AND gym_id = %s AND role = 'trainer' AND status = 'active'
+                FOR UPDATE""", (trainer['id'], trainer['gym_id'])).fetchone()
+            if requester is None:
+                raise _problem(403, 'TRAINER_REQUIRED',
+                               'La cuenta de entrenador ya no está activa.')
+            existing = cur.execute("""SELECT id FROM trainer_deactivation_requests
+                WHERE trainer_id = %s AND status = 'pending' FOR UPDATE""",
+                (trainer['id'],)).fetchone()
+            if existing:
+                raise _problem(409, 'TRAINER_DEACTIVATION_PENDING',
+                               'Ya tienes una solicitud de baja pendiente.')
+            request = cur.execute("""INSERT INTO trainer_deactivation_requests
+                    (gym_id, trainer_id)
+                VALUES (%s, %s) RETURNING id, requested_at""",
+                (trainer['gym_id'], trainer['id'])).fetchone()
+            cur.execute("""INSERT INTO account_audit_events
+                    (gym_id, actor_id, subject_id, event_type, details)
+                VALUES (%s, %s, %s, 'trainer_deactivation_requested', %s)""",
+                (trainer['gym_id'], trainer['id'], trainer['id'], Jsonb({
+                    'request_id': str(request['id']),
+                })))
+    return {'id': str(request['id']), 'status': 'pending',
+            'requested_at': request['requested_at'].isoformat()}
+
+
+@app.get('/api/v1/admin/trainer-deactivation-requests')
+def trainer_deactivation_requests(admin: dict = Depends(active_admin)) -> list[dict]:
+    with pool.connection() as conn:
+        rows = conn.execute("""SELECT dr.id, dr.trainer_id, dr.requested_at,
+                concat_ws(' ', trainer.first_name, trainer.last_name) AS trainer_name,
+                trainer.email,
+                (SELECT count(*) FROM trainer_client_assignments assignments
+                 WHERE assignments.trainer_id = dr.trainer_id
+                   AND assignments.ends_at IS NULL) AS active_clients
+            FROM trainer_deactivation_requests dr
+            JOIN users trainer ON trainer.id = dr.trainer_id
+            WHERE dr.gym_id = %s AND dr.status = 'pending'
+              AND trainer.status = 'active'
+            ORDER BY dr.requested_at""", (admin['gym_id'],)).fetchall()
+    return [{**row, 'id': str(row['id']), 'trainer_id': str(row['trainer_id']),
+             'requested_at': row['requested_at'].isoformat()}
+            for row in rows]
+
+
+@app.post('/api/v1/admin/trainer-deactivation-requests/{request_id}/review')
+def review_trainer_deactivation_request(
+        request_id: uuid.UUID,
+        payload: TrainerDeactivationReview,
+        admin: dict = Depends(active_admin)) -> dict:
+    deactivated = None
+    email = None
+    with pool.connection() as conn:
+        with conn.cursor() as cur:
+            request = cur.execute("""SELECT dr.id, dr.gym_id, dr.trainer_id,
+                    dr.status, trainer.email, trainer.status AS trainer_status
+                FROM trainer_deactivation_requests dr
+                JOIN users trainer ON trainer.id = dr.trainer_id
+                WHERE dr.id = %s AND dr.gym_id = %s
+                FOR UPDATE OF dr, trainer""", (request_id, admin['gym_id'])).fetchone()
+            if request is None or request['status'] != 'pending':
+                raise _problem(404, 'TRAINER_DEACTIVATION_NOT_FOUND',
+                               'La solicitud ya fue revisada o no existe.')
+            if request['trainer_status'] != 'active':
+                raise _problem(409, 'TRAINER_ALREADY_INACTIVE',
+                               'La cuenta de entrenador ya no está activa.')
+            if payload.approved:
+                active_clients = cur.execute("""SELECT count(*) AS total
+                    FROM trainer_client_assignments
+                    WHERE trainer_id = %s AND ends_at IS NULL""",
+                    (request['trainer_id'],)).fetchone()['total']
+                if active_clients:
+                    raise _problem(409, 'TRAINER_HAS_CLIENTS',
+                                   f'Reasigna los {active_clients} clientes antes de aprobar la baja.')
+                deactivated = cur.execute("""UPDATE users
+                    SET status = 'deactivated',
+                        status_reason = 'Baja solicitada por el entrenador y aprobada por el administrador.',
+                        deactivation_reason = 'Solicitud propia autorizada por el administrador',
+                        deactivation_note = 'Solicitud aprobada por el administrador.',
+                        deactivated_at = now(), deactivated_by = %s
+                    WHERE id = %s AND gym_id = %s AND role = 'trainer'
+                      AND status = 'active'
+                    RETURNING reactivation_until""",
+                    (admin['id'], request['trainer_id'], admin['gym_id'])).fetchone()
+                if deactivated is None:
+                    raise _problem(409, 'TRAINER_ALREADY_INACTIVE',
+                                   'La cuenta de entrenador ya no está activa.')
+                cur.execute("""UPDATE auth_sessions
+                    SET revoked_at = coalesce(revoked_at, now()),
+                        refresh_expires_at = %s
+                    WHERE user_id = %s""",
+                    (deactivated['reactivation_until'], request['trainer_id']))
+                email = request['email']
+            cur.execute("""UPDATE trainer_deactivation_requests
+                SET status = %s, resolved_at = now(), resolved_by = %s
+                WHERE id = %s""",
+                ('approved' if payload.approved else 'rejected', admin['id'], request_id))
+            cur.execute("""INSERT INTO account_audit_events
+                    (gym_id, actor_id, subject_id, event_type, details)
+                VALUES (%s, %s, %s, 'trainer_deactivation_reviewed', %s)""",
+                (admin['gym_id'], admin['id'], request['trainer_id'], Jsonb({
+                    'request_id': str(request_id), 'approved': payload.approved,
+                })))
+    if email:
+        _deliver_account_notice(
+            email, 'Baja autorizada · MUSKL',
+            'El administrador autorizó tu solicitud de baja. Tu acceso quedó desactivado.')
+    return {'id': str(request_id),
+            'status': 'approved' if payload.approved else 'rejected',
+            'deactivated': deactivated is not None}
 
 
 @app.get('/api/v1/admin/deactivation-requests')

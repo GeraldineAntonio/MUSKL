@@ -1172,6 +1172,29 @@ class ApiAuthRepository implements AuthRepository {
     return Map<String, dynamic>.from(result);
   }
 
+  @override
+  Future<void> requestTrainerDeactivation() async {
+    await _request('POST', '/api/v1/trainer/deactivation-requests',
+        authenticated: true, body: const {});
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getTrainerDeactivationRequests() async {
+    final rows = await _request(
+        'GET', '/api/v1/admin/trainer-deactivation-requests',
+        authenticated: true) as List;
+    return rows.map((row) => Map<String, dynamic>.from(row as Map)).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> reviewTrainerDeactivationRequest(
+      {required String requestId, required bool approved}) async {
+    final result = await _request('POST',
+        '/api/v1/admin/trainer-deactivation-requests/${Uri.encodeComponent(requestId)}/review',
+        authenticated: true, body: {'approved': approved}) as Map;
+    return Map<String, dynamic>.from(result);
+  }
+
   Future<dynamic> _request(String method, String path,
       {Object? body,
       bool authenticated = false,

@@ -544,6 +544,17 @@ class AuthController extends ChangeNotifier {
       repository.reviewAdminDeactivationRequest(
           requestId: requestId, approved: approved);
 
+  Future<void> requestTrainerDeactivation() =>
+      repository.requestTrainerDeactivation();
+
+  Future<List<Map<String, dynamic>>> trainerDeactivationRequests() =>
+      repository.getTrainerDeactivationRequests();
+
+  Future<Map<String, dynamic>> reviewTrainerDeactivationRequest(
+          {required String requestId, required bool approved}) =>
+      repository.reviewTrainerDeactivationRequest(
+          requestId: requestId, approved: approved);
+
   Future<void> saveClientOnboarding(
       {required String planId,
       String? trainerId,

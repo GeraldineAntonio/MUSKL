@@ -1228,37 +1228,101 @@ Widget _exerciseThumbnail(Map<String, dynamic> exercise,
       child: SizedBox(
         width: double.infinity,
         height: height,
-        child: (exercise['media_url'] ?? '').toString().isEmpty ||
-                (exercise['media_mime'] ?? '').toString().startsWith('video/')
+        child: (exercise['media_url'] ?? '').toString().isEmpty
             ? Stack(
                 fit: StackFit.expand,
                 children: [
                   Image.asset('assets/images/splash.jpg',
                       fit: BoxFit.cover, cacheWidth: 360),
                   Container(color: AppColors.bgDeep.withValues(alpha: .48)),
-                  Icon(
-                    (exercise['media_mime'] ?? '')
-                            .toString()
-                            .startsWith('video/')
-                        ? Icons.play_circle_outline
-                        : Icons.fitness_center,
-                    color: AppColors.white,
-                    size: 30,
-                  ),
+                  Icon(Icons.fitness_center, color: AppColors.white, size: 30),
                 ],
               )
-            : Image.network(
-                exercise['media_url'].toString(),
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  color: AppColors.bg,
-                  alignment: Alignment.center,
-                  child: const Icon(Icons.fitness_center,
-                      color: AppColors.red, size: 30),
-                ),
-              ),
+            : (exercise['media_mime'] ?? '').toString().startsWith('video/')
+                ? _StaticVideoThumbnail(
+                    key: ValueKey(exercise['media_url']),
+                    url: exercise['media_url'].toString(),
+                  )
+                : Image.network(
+                    exercise['media_url'].toString(),
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      color: AppColors.bg,
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.fitness_center,
+                          color: AppColors.red, size: 30),
+                    ),
+                  ),
       ),
     );
+
+class _StaticVideoThumbnail extends StatefulWidget {
+  const _StaticVideoThumbnail({super.key, required this.url});
+
+  final String url;
+
+  @override
+  State<_StaticVideoThumbnail> createState() => _StaticVideoThumbnailState();
+}
+
+class _StaticVideoThumbnailState extends State<_StaticVideoThumbnail> {
+  late final VideoPlayerController _controller;
+  bool _ready = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller.initialize().then((_) async {
+      await _controller.setVolume(0);
+      await _controller.seekTo(Duration.zero);
+      await _controller.pause();
+      if (mounted) setState(() => _ready = true);
+    }).catchError((Object _) {
+      if (mounted) setState(() => _failed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready || _failed || !_controller.value.isInitialized) {
+      return Container(
+        color: AppColors.bg,
+        alignment: Alignment.center,
+        child: Icon(
+          _failed ? Icons.broken_image_outlined : Icons.movie_outlined,
+          color: _failed ? AppColors.textMuted : AppColors.red,
+          size: 22,
+        ),
+      );
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final aspectRatio = _controller.value.aspectRatio;
+      if (aspectRatio <= 0 || constraints.maxHeight <= 0) {
+        return const SizedBox.shrink();
+      }
+      final width = aspectRatio >= constraints.maxWidth / constraints.maxHeight
+          ? constraints.maxWidth
+          : constraints.maxHeight * aspectRatio;
+      return Container(
+        color: AppColors.bg,
+        alignment: Alignment.center,
+        child: SizedBox(
+          width: width,
+          height: width / aspectRatio,
+          child: VideoPlayer(_controller),
+        ),
+      );
+    });
+  }
+}
 
 class ClientDashboardScreen extends StatefulWidget {
   const ClientDashboardScreen({super.key});
@@ -2149,24 +2213,29 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
       return const CircularProgressIndicator(color: AppColors.red);
     }
     final aspectRatio = _controller.value.aspectRatio;
-    return Stack(
-      fit: StackFit.passthrough,
-      alignment: Alignment.center,
-      children: [
-        AspectRatio(
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 340),
+        child: AspectRatio(
           aspectRatio: aspectRatio > 0 ? aspectRatio : 16 / 9,
-          child: VideoPlayer(_controller),
+          child: Stack(fit: StackFit.expand, children: [
+            VideoPlayer(_controller),
+            Center(
+              child: IconButton.filledTonal(
+                tooltip: _controller.value.isPlaying
+                    ? 'Pausar video'
+                    : 'Reproducir video',
+                onPressed: () => _controller.value.isPlaying
+                    ? _controller.pause()
+                    : _controller.play(),
+                icon: Icon(_controller.value.isPlaying
+                    ? Icons.pause
+                    : Icons.play_arrow),
+              ),
+            ),
+          ]),
         ),
-        IconButton.filledTonal(
-          tooltip:
-              _controller.value.isPlaying ? 'Pausar video' : 'Reproducir video',
-          onPressed: () => _controller.value.isPlaying
-              ? _controller.pause()
-              : _controller.play(),
-          icon: Icon(
-              _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -5378,6 +5447,33 @@ class _TrainerSettingsScreenState extends State<TrainerSettingsScreen> {
     if (mounted) context.push('/trainer/password');
   }
 
+  Future<void> _requestOwnDeactivation() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Solicitar baja de entrenador'),
+        content: const Text(
+            'El administrador revisará la solicitud. Si tienes socios asignados, primero tendrá que reasignarlos. Tu cuenta seguirá activa mientras tanto.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Enviar solicitud')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await authController.requestTrainerDeactivation();
+      _message(
+          'Solicitud enviada. El administrador la revisará en Solicitudes.');
+    } catch (error) {
+      _message('No se pudo solicitar la baja: $error');
+    }
+  }
+
   Future<void> _setPushNotifications(bool enabled) async {
     setState(() => _saving = true);
     try {
@@ -5570,6 +5666,11 @@ class _TrainerSettingsScreenState extends State<TrainerSettingsScreen> {
                   Icons.text_fields_outlined,
                   onTap: () => context
                       .push(_accessibilityPath(authController.session?.role))),
+              _setting(
+                  'Solicitar baja de entrenador',
+                  'El administrador debe revisar la solicitud',
+                  Icons.person_off_outlined,
+                  onTap: _requestOwnDeactivation),
               const SizedBox(height: 14),
               MusklButton(
                   label: 'Cerrar sesión',
@@ -6754,7 +6855,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             final pendingAdminDeactivations =
                 (stats['pending_admin_deactivation_requests'] as num? ?? 0)
                     .toInt();
-            final pending = pendingStaff + pendingAdminDeactivations;
+            final pendingTrainerDeactivations =
+                (stats['pending_trainer_deactivation_requests'] as num? ?? 0)
+                    .toInt();
+            final pending = pendingStaff +
+                pendingAdminDeactivations +
+                pendingTrainerDeactivations;
             final overdueMembers =
                 (stats['overdue_memberships'] as num? ?? 0).toInt();
             return Column(
@@ -6764,7 +6870,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     InkWell(
                       onTap: () => context.push(pendingAdminDeactivations > 0
                           ? '/admin/requests?section=admin'
-                          : '/admin/requests'),
+                          : pendingTrainerDeactivations > 0
+                              ? '/admin/requests?section=trainer'
+                              : '/admin/requests'),
                       child: Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -9505,10 +9613,12 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
   late Future<List<Map<String, dynamic>>> _requests;
   late Future<List<Map<String, dynamic>>> _deletionRequests;
   late Future<List<Map<String, dynamic>>> _adminDeactivationRequests;
+  late Future<List<Map<String, dynamic>>> _trainerDeactivationRequests;
   late int _requestSection = widget.initialSection;
 
   bool get _showDeletions => _requestSection == 1;
   bool get _showAdminDeactivations => _requestSection == 2;
+  bool get _showTrainerDeactivations => _requestSection == 3;
 
   @override
   void initState() {
@@ -9520,6 +9630,7 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
     _requests = authController.staffRequests();
     _deletionRequests = authController.accountDeletionRequests();
     _adminDeactivationRequests = authController.adminDeactivationRequests();
+    _trainerDeactivationRequests = authController.trainerDeactivationRequests();
   }
 
   Future<void> _review(Map<String, dynamic> request, bool approved) async {
@@ -9608,6 +9719,25 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
     }
   }
 
+  Future<void> _reviewTrainerDeactivation(
+      Map<String, dynamic> request, bool approved) async {
+    try {
+      await authController.reviewTrainerDeactivationRequest(
+          requestId: request['id'].toString(), approved: approved);
+      if (!mounted) return;
+      setState(_reload);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(approved
+              ? 'Solicitud aprobada. La cuenta del entrenador quedó desactivada.'
+              : 'Solicitud de baja rechazada.')));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo revisar la solicitud: $error')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => WorkspacePage(
       title: 'Solicitudes',
@@ -9627,14 +9757,20 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
               label: const Text('BAJA ADMIN'),
               selected: _requestSection == 2,
               onSelected: (_) => setState(() => _requestSection = 2)),
+          ChoiceChip(
+              label: const Text('BAJA ENTRENADOR'),
+              selected: _requestSection == 3,
+              onSelected: (_) => setState(() => _requestSection = 3)),
         ]),
         const SizedBox(height: 16),
         FutureBuilder<List<Map<String, dynamic>>>(
           future: _showAdminDeactivations
               ? _adminDeactivationRequests
-              : _showDeletions
-                  ? _deletionRequests
-                  : _requests,
+              : _showTrainerDeactivations
+                  ? _trainerDeactivationRequests
+                  : _showDeletions
+                      ? _deletionRequests
+                      : _requests,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
@@ -9648,9 +9784,11 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
             if (requests.isEmpty)
               return Text(_showAdminDeactivations
                   ? 'No hay solicitudes de baja de administrador pendientes.'
-                  : _showDeletions
-                      ? 'No hay solicitudes de baja pendientes.'
-                      : 'No hay solicitudes pendientes.');
+                  : _showTrainerDeactivations
+                      ? 'No hay solicitudes de baja de entrenador pendientes.'
+                      : _showDeletions
+                          ? 'No hay solicitudes de baja pendientes.'
+                          : 'No hay solicitudes pendientes.');
             return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -9664,16 +9802,20 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                             Text(
                                 (_showAdminDeactivations
                                         ? request['admin_name']
-                                        : '${request['first_name']} ${request['last_name']}')
+                                        : _showTrainerDeactivations
+                                            ? request['trainer_name']
+                                            : '${request['first_name']} ${request['last_name']}')
                                     .toString()
                                     .toUpperCase(),
                                 style: const TextStyle(
                                     fontSize: 19, fontWeight: FontWeight.bold)),
                             Text(_showAdminDeactivations
                                 ? 'ADMINISTRADOR · ${request['email']}'
-                                : _showDeletions
-                                    ? 'CLIENTE · ${request['email']} · Socio ${request['member_number'] ?? '—'}'
-                                    : '${request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}'),
+                                : _showTrainerDeactivations
+                                    ? 'ENTRENADOR · ${request['email']}'
+                                    : _showDeletions
+                                        ? 'CLIENTE · ${request['email']} · Socio ${request['member_number'] ?? '—'}'
+                                        : '${request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}'),
                             if (_showAdminDeactivations) ...[
                               const SizedBox(height: 8),
                               Text(
@@ -9686,6 +9828,18 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                                 const Text(
                                     'Ya registraste tu aprobación; falta que los demás respondan.'),
                             ],
+                            if (_showTrainerDeactivations) ...[
+                              Text(
+                                  'Socios asignados: ${request['active_clients'] ?? 0}'),
+                              Text('Solicitada: ${request['requested_at']}',
+                                  style: TextStyle(color: AppColors.textMuted)),
+                              if ((request['active_clients'] as num? ?? 0) > 0)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 6),
+                                  child: Text(
+                                      'Reasigna sus socios antes de aprobar la baja.'),
+                                ),
+                            ],
                             if (_showDeletions &&
                                 request['requested_at'] != null)
                               Text('Solicitada: ${request['requested_at']}',
@@ -9696,11 +9850,13 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                               Text('Motivo: ${request['note']}'),
                             if (!_showDeletions &&
                                 !_showAdminDeactivations &&
+                                !_showTrainerDeactivations &&
                                 request['specialty'] != null)
                               Text('Especialidad: ${request['specialty']}',
                                   style: TextStyle(color: AppColors.textMuted)),
                             if (!_showDeletions &&
                                 !_showAdminDeactivations &&
+                                !_showTrainerDeactivations &&
                                 request['role'] == 'trainer')
                               for (final rawCertificate
                                   in (request['certifications'] as List? ?? []))
@@ -9737,6 +9893,28 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                                         style: MusklButtonStyle.primary,
                                         onPressed: () =>
                                             _reviewAdminDeactivation(
+                                                request, true))),
+                              ])
+                            else if (_showTrainerDeactivations)
+                              Row(children: [
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Rechazar',
+                                        style: MusklButtonStyle.secondary,
+                                        onPressed: () =>
+                                            _reviewTrainerDeactivation(
+                                                request, false))),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: MusklButton(
+                                        label: 'Aprobar baja',
+                                        style: MusklButtonStyle.primary,
+                                        onPressed: (request['active_clients']
+                                                        as num? ??
+                                                    0) >
+                                                0
+                                            ? null
+                                            : () => _reviewTrainerDeactivation(
                                                 request, true))),
                               ])
                             else if (!_showAdminDeactivations)

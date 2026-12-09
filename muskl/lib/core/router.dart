@@ -292,8 +292,12 @@ GoRouter buildRouter(AuthController auth) {
       GoRoute(
           path: '/admin/requests',
           builder: (_, state) => AdminRequestsScreen(
-              initialSection:
-                  state.uri.queryParameters['section'] == 'admin' ? 2 : 0)),
+                  initialSection: switch (
+                      state.uri.queryParameters['section']) {
+                'admin' => 2,
+                'trainer' => 3,
+                _ => 0,
+              })),
       GoRoute(
           path: '/admin/register',
           builder: (_, __) => const RegisterScreen(initialRole: 'Admin')),

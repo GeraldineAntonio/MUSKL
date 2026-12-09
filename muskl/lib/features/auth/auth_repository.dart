@@ -262,6 +262,10 @@ abstract class AuthRepository {
   Future<List<Map<String, dynamic>>> getAdminDeactivationRequests();
   Future<Map<String, dynamic>> reviewAdminDeactivationRequest(
       {required String requestId, required bool approved});
+  Future<void> requestTrainerDeactivation();
+  Future<List<Map<String, dynamic>>> getTrainerDeactivationRequests();
+  Future<Map<String, dynamic>> reviewTrainerDeactivationRequest(
+      {required String requestId, required bool approved});
   Future<Session> signIn(
       {required String identifier, required String password});
   Future<Session> signInWithProvider({
@@ -1443,6 +1447,18 @@ class FakeAuthRepository implements AuthRepository {
   Future<Map<String, dynamic>> reviewAdminDeactivationRequest(
           {required String requestId, required bool approved}) async =>
       {'id': requestId, 'status': approved ? 'pending' : 'rejected'};
+
+  @override
+  Future<void> requestTrainerDeactivation() async {}
+
+  @override
+  Future<List<Map<String, dynamic>>> getTrainerDeactivationRequests() async =>
+      [];
+
+  @override
+  Future<Map<String, dynamic>> reviewTrainerDeactivationRequest(
+          {required String requestId, required bool approved}) async =>
+      {'id': requestId, 'status': approved ? 'approved' : 'rejected'};
 
   @override
   Future<Session> signIn({

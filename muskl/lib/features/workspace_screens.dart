@@ -141,47 +141,69 @@ class WelcomeScreen extends StatelessWidget {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 560),
-                child: ListView(
+                child: Padding(
                   padding: const EdgeInsets.all(24),
-                  children: [
-                    const SizedBox(height: 16),
-                    const Row(children: [
-                      Icon(Icons.fitness_center, color: AppColors.red),
-                      SizedBox(width: 12),
-                      Text('MUSKL',
-                          style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 2)),
-                    ]),
-                    SizedBox(height: MediaQuery.sizeOf(context).height * .25),
-                    Text('Tu entrenamiento.\nTu siguiente paso.',
-                        style: Theme.of(context).textTheme.headlineLarge),
-                    const SizedBox(height: 14),
-                    Text(
-                      'Encuentra tu rutina, registra tus visitas y sigue tu progreso con el apoyo de tu entrenador.',
-                      style: TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 16,
-                          height: 1.5),
-                    ),
-                    const SizedBox(height: 28),
-                    MusklButton(
-                      label: 'Iniciar sesión',
-                      icon: Icons.arrow_forward_rounded,
-                      onPressed: () => context.push('/login'),
-                    ),
-                    const SizedBox(height: 12),
-                    MusklButton(
-                      label: 'Registrarme',
-                      style: MusklButtonStyle.secondary,
-                      onPressed: () => context.push('/register'),
-                    ),
-                    const SizedBox(height: 20),
-                    Text('Tu gimnasio, contigo.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.textMuted)),
-                  ],
+                  child: Column(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(children: [
+                                Icon(Icons.fitness_center,
+                                    color: AppColors.red),
+                                SizedBox(width: 12),
+                                Text('MUSKL',
+                                    style: TextStyle(
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 2)),
+                              ]),
+                              const SizedBox(height: 48),
+                              Text('Tu entrenamiento.\nTu siguiente paso.',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .headlineLarge),
+                              const SizedBox(height: 14),
+                              Text(
+                                'Encuentra tu rutina, registra tus visitas y sigue tu progreso con el apoyo de tu entrenador.',
+                                style: TextStyle(
+                                    color: AppColors.textMuted,
+                                    fontSize: 16,
+                                    height: 1.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 440),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            MusklButton(
+                              label: 'Iniciar sesión',
+                              icon: Icons.arrow_forward_rounded,
+                              onPressed: () => context.push('/login'),
+                            ),
+                            const SizedBox(height: 12),
+                            MusklButton(
+                              label: 'Registrarme',
+                              style: MusklButtonStyle.secondary,
+                              onPressed: () => context.push('/register'),
+                            ),
+                            const SizedBox(height: 14),
+                            Text('Tu gimnasio, contigo.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppColors.textMuted)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

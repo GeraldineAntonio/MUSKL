@@ -56,6 +56,7 @@ void main() {
     await mount(tester, Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ClientHomeContent(
       data: const {'first_name': 'Ana', 'routine_name': 'Fuerza y movilidad', 'trainer_name': 'Daniel', 'attendance_total': 18, 'gym_attendance_streak': 3, 'plan_name': 'Mensual'},
       onNavigate: (value) => route = value,
+      onDismissAnnouncement: (_) async {},
     ))));
     await capture(tester, 'inicio');
     await tester.tap(find.text('FUERZA Y MOVILIDAD'));
@@ -64,7 +65,7 @@ void main() {
 
   testWidgets('small screen and large text preserve onboarding action', (tester) async {
     String? route;
-    await mount(tester, Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ClientHomeContent(data: const {}, onNavigate: (value) => route = value))), width: 320, scale: 1.6);
+    await mount(tester, Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ClientHomeContent(data: const {}, onNavigate: (value) => route = value, onDismissAnnouncement: (_) async {}))), width: 320, scale: 1.6);
     await tester.ensureVisible(find.text('Elegir entrenador'));
     await tester.tap(find.text('Elegir entrenador'));
     expect(route, '/home/trainers');

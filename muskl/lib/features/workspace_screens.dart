@@ -4045,13 +4045,14 @@ Widget _routineVisualCard({
                   Text(name.toUpperCase(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
                           color: AppColors.white,
                           fontSize: 18,
                           height: 1,
                           fontWeight: FontWeight.w900)),
                   const SizedBox(height: 7),
-                  Row(children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                     Icon(Icons.calendar_month_outlined,
                         color: AppColors.textMuted, size: 12),
                     const SizedBox(width: 4),

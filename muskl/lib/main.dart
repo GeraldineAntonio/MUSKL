@@ -71,6 +71,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   String? _birthdayCheckKey;
   bool _checkingAppUpdate = false;
   bool _showingAppUpdate = false;
+  bool _promptingNotificationPermission = false;
   int? _promptedUpdateBuild;
 
   @override
@@ -139,7 +140,65 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       birthdayGreetingNotifier.value = null;
       return;
     }
+    unawaited(_promptForNotificationsOnce());
     unawaited(_checkBirthday(session));
+  }
+
+  Future<void> _promptForNotificationsOnce() async {
+    const promptKey = 'notification_permission_prompted_v1';
+    if (_promptingNotificationPermission ||
+        !pushNotificationService.hasFirebaseConfiguration) {
+      return;
+    }
+    _promptingNotificationPermission = true;
+    try {
+      if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
+      var pushAlreadyEnabled = false;
+      try {
+        pushAlreadyEnabled =
+            await pushNotificationService.getPushNotificationsEnabled();
+      } catch (_) {
+        // Even if the API is temporarily unavailable, ask for OS permission.
+      }
+      if (pushAlreadyEnabled) {
+        await appPreferencesStorage.write(key: promptKey, value: 'true');
+        return;
+      }
+      final context = appNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      final enabled = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Activa las notificaciones'),
+          content: const Text(
+              'Recibe avisos del gimnasio, recordatorios y novedades de MUSKL. Puedes cambiar esta opción después en tu perfil.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Ahora no'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continuar'),
+            ),
+          ],
+        ),
+      );
+      await appPreferencesStorage.write(key: promptKey, value: 'true');
+      if (enabled != true) return;
+      try {
+        await pushNotificationService.enablePushNotifications();
+      } catch (error) {
+        rootScaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+              content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } catch (_) {
+      // Notification permission setup is optional and must not block sign-in.
+    } finally {
+      _promptingNotificationPermission = false;
+    }
   }
 
   Future<void> _checkBirthday(Session session) async {

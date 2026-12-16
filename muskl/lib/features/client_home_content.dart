@@ -504,6 +504,7 @@ class _RoutineHero extends StatelessWidget {
                                 .textTheme
                                 .headlineSmall
                                 ?.copyWith(
+                                    color: Colors.white,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: -.3)),
                         const SizedBox(height: 4),
@@ -518,7 +519,8 @@ class _RoutineHero extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              color: AppColors.textMuted, fontSize: 11),
+                              color: Colors.white.withValues(alpha: .82),
+                              fontSize: 11),
                         ),
                       ],
                     ),

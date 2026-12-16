@@ -145,9 +145,23 @@ jobs:
               'apk_url': os.environ['APK_URL'],
           }))
           PY
-          curl --fail --silent --show-error --retry 15 --retry-all-errors \
+          response=$(curl --fail --silent --show-error --retry 15 --retry-all-errors \
             --retry-delay 10 --max-time 300 \
             -X POST https://muskl-api.onrender.com/api/v1/app-updates/publish \
             -H "Authorization: Bearer $APP_UPDATE_WEBHOOK_SECRET" \
             -H 'Content-Type: application/json' \
-            --data-binary @/tmp/muskl-app-update.json
+            --data-binary @/tmp/muskl-app-update.json)
+          printf '%s\n' "$response"
+          python3 - "$response" <<'PY'
+          import json
+          import sys
+
+          result = json.loads(sys.argv[1])
+          sent = result.get('devices_notified', 0)
+          targeted = result.get('devices_targeted', sent)
+          print(f'Teléfonos seleccionados: {targeted}; avisos enviados: {sent}.')
+          if not sent:
+              print('::warning::No hay teléfonos Android habilitados para avisos de actualización; confirma permiso push, preferencia activada y token registrado.')
+          elif sent < targeted:
+              print('::warning::Algunos teléfonos no recibieron el aviso; revisa los registros FCM del servicio.')
+          PY

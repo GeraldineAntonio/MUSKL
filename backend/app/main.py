@@ -5370,7 +5370,7 @@ def publish_app_update(payload: AppUpdatePublishRequest, request: Request) -> di
             conn.execute('DELETE FROM user_push_tokens WHERE token = ANY(%s)',
                          (invalid_tokens,))
     return {'version': payload.version, 'build_number': payload.build_number,
-            'devices_notified': delivered}
+            'devices_targeted': len(tokens), 'devices_notified': delivered}
 
 
 @app.patch('/api/v1/client/push-reminders')

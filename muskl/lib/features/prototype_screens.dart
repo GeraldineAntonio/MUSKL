@@ -311,6 +311,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _memberPaymentDueOn;
   bool _memberLookupDone = false;
   bool _memberLookupLoading = false;
+  bool _privacyAccepted = false;
   late String _role;
 
   @override
@@ -485,6 +486,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> _submit() async {
+    if (!_privacyAccepted) {
+      setState(
+          () => _error = 'Lee y acepta el aviso de privacidad para continuar.');
+      return;
+    }
     if (_role == 'Cliente') {
       if (_memberNumber.text.trim().isEmpty) {
         setState(() => _error = 'Escribe tu número de socio.');
@@ -781,6 +787,37 @@ class _RegisterScreenState extends State<RegisterScreen> {
             controller: _confirmPassword,
             icon: Icons.lock_outline,
             obscure: true),
+        const SizedBox(height: 10),
+        MusklCard(
+          child: Row(children: [
+            Icon(
+              _privacyAccepted
+                  ? Icons.verified_user_outlined
+                  : Icons.privacy_tip_outlined,
+              color: _privacyAccepted ? AppColors.accent : AppColors.textMuted,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(_privacyAccepted
+                  ? 'Aviso de privacidad leído y aceptado.'
+                  : 'Antes de crear tu cuenta, revisa cómo usamos tus datos.'),
+            ),
+            TextButton(
+              onPressed: _loading
+                  ? null
+                  : () async {
+                      final accepted = await context.push<bool>('/privacy');
+                      if (mounted && accepted == true) {
+                        setState(() {
+                          _privacyAccepted = true;
+                          _error = null;
+                        });
+                      }
+                    },
+              child: Text(_privacyAccepted ? 'Ver' : 'Leer'),
+            ),
+          ]),
+        ),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!, style: const TextStyle(color: AppColors.red)),
@@ -796,6 +833,64 @@ class _RegisterScreenState extends State<RegisterScreen> {
             loading: _loading,
             onPressed: _submit),
       ]));
+}
+
+class PrivacyNoticeScreen extends StatelessWidget {
+  const PrivacyNoticeScreen({super.key});
+
+  Widget _section(String title, String body) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: MusklCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 5),
+              Text(body, style: TextStyle(color: AppColors.textMuted)),
+            ],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => PrototypePage(
+        title: 'Aviso de privacidad',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const MusklCard(
+              child: Text(
+                  'MUSKL usa tus datos para crear y administrar tu cuenta, mostrar tu rutina y registrar tu actividad en el gimnasio.'),
+            ),
+            _section(
+              'Datos que usamos',
+              'Nombre, correo, teléfono, fecha de nacimiento, número de socio, foto de perfil y datos de rutina, asistencia y membresía que se registren en tu cuenta.',
+            ),
+            _section(
+              'Para qué se usan',
+              'Para identificar tu cuenta, vincularte con el gimnasio y tu entrenador, mostrarte tus planes y rutinas, registrar avances y enviarte avisos que puedes configurar.',
+            ),
+            _section(
+              'Permisos del teléfono',
+              'Las notificaciones se solicitan al activarlas. La cámara se solicita cuando eliges tomar una foto de perfil; la galería se abre mediante el selector del sistema. MUSKL no usa tu ubicación actualmente, por eso no la solicita.',
+            ),
+            _section(
+              'Almacenamiento y control',
+              'Los datos se guardan en los servicios que permiten operar MUSKL y el gimnasio. Puedes revisar y editar los datos disponibles desde Perfil, cambiar tus preferencias de notificaciones y solicitar la eliminación de tu cuenta desde la app.',
+            ),
+            _section(
+              'Dudas o solicitudes',
+              'Contacta al administrador de tu gimnasio desde los datos de contacto que aparecen en tu perfil para pedir información, corrección o eliminación de tus datos.',
+            ),
+            const SizedBox(height: 4),
+            MusklButton(
+              label: 'Leí el aviso y continuar',
+              icon: Icons.check,
+              onPressed: () => context.pop(true),
+            ),
+          ],
+        ),
+      );
 }
 
 class ChoiceScreen extends StatefulWidget {

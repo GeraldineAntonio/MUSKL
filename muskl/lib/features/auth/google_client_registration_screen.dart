@@ -30,6 +30,7 @@ class _GoogleClientRegistrationScreenState
   bool _lookupDone = false;
   bool _lookingUp = false;
   bool _saving = false;
+  bool _privacyAccepted = false;
   String? _error;
   String _role = 'Cliente';
 
@@ -130,6 +131,11 @@ class _GoogleClientRegistrationScreenState
   }
 
   Future<void> _submit() async {
+    if (!_privacyAccepted) {
+      setState(
+          () => _error = 'Lee y acepta el aviso de privacidad para continuar.');
+      return;
+    }
     if (_memberNumber.text.trim().isEmpty) {
       setState(() => _error = 'Escribe tu número de socio.');
       return;
@@ -355,6 +361,40 @@ class _GoogleClientRegistrationScreenState
                             style: const TextStyle(color: AppColors.red))),
                   ])),
                 ],
+                const SizedBox(height: 10),
+                MusklCard(
+                  child: Row(children: [
+                    Icon(
+                      _privacyAccepted
+                          ? Icons.verified_user_outlined
+                          : Icons.privacy_tip_outlined,
+                      color: _privacyAccepted
+                          ? AppColors.accent
+                          : AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(_privacyAccepted
+                          ? 'Aviso de privacidad leído y aceptado.'
+                          : 'Revisa cómo usamos tus datos antes de crear tu cuenta.'),
+                    ),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              final accepted =
+                                  await context.push<bool>('/privacy');
+                              if (mounted && accepted == true) {
+                                setState(() {
+                                  _privacyAccepted = true;
+                                  _error = null;
+                                });
+                              }
+                            },
+                      child: Text(_privacyAccepted ? 'Ver' : 'Leer'),
+                    ),
+                  ]),
+                ),
                 const SizedBox(height: 20),
                 MusklButton(
                   label: _saving ? 'Guardando…' : 'Crear cuenta con Google',

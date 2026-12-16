@@ -18,6 +18,7 @@ const _publicPaths = {
   '/welcome',
   '/login',
   '/register',
+  '/privacy',
   '/forgot',
   '/forgot/code',
   '/forgot/new',
@@ -96,6 +97,10 @@ GoRouter buildRouter(AuthController auth) {
             initialName: extra['name']?.toString() ?? '',
           );
         },
+      ),
+      GoRoute(
+        path: '/privacy',
+        builder: (_, __) => const PrivacyNoticeScreen(),
       ),
       GoRoute(
         path: '/register/google',

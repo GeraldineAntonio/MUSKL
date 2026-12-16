@@ -2102,8 +2102,10 @@ def trainer_profile(trainer: dict = Depends(active_trainer)) -> dict:
                 tp.specialty, tp.bio, tp.notification_preferences,
                 coalesce((SELECT jsonb_agg(jsonb_build_object('id', tc.id, 'title', tc.title,
                     'verified_at', tc.verified_at) ORDER BY tc.created_at)
-                    FROM trainer_certifications tc WHERE tc.trainer_id = u.id), '[]'::jsonb) AS certifications
-            FROM users u JOIN trainer_profiles tp ON tp.user_id = u.id WHERE u.id = %s""",
+                    FROM trainer_certifications tc WHERE tc.trainer_id = u.id), '[]'::jsonb) AS certifications,
+                g.opening_hours AS gym_opening_hours
+            FROM users u JOIN trainer_profiles tp ON tp.user_id = u.id
+            JOIN gyms g ON g.id = u.gym_id WHERE u.id = %s""",
             (trainer['id'],)).fetchone()
     result = dict(profile)
     result['profile_photo_url'] = _signed_profile_photo(result.pop('profile_photo_storage_key'))
@@ -4157,6 +4159,38 @@ def mark_trainer_notification_read(notification_id: uuid.UUID,
                      (notification_id, trainer['id']))
 
 
+def _gym_is_open(opening_hours: object, weekday: int) -> bool:
+    """Return whether a gym is open on ISO weekday (Monday=1)."""
+    if not isinstance(opening_hours, dict) or not opening_hours:
+        # Older gym records without a schedule remain usable until configured.
+        return True
+    days = ('Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo')
+    day = days[weekday - 1]
+    value = opening_hours.get(day)
+    if value is not None:
+        return str(value).strip().casefold() not in {'', 'cerrado', 'closed', 'no'}
+
+    display = opening_hours.get('display')
+    if not isinstance(display, str) or not display.strip():
+        return False
+    normalize = str.maketrans({'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u'})
+    target = day.lower().translate(normalize)
+    day_names = [name.lower().translate(normalize) for name in days]
+    for line in display.splitlines():
+        label, separator, schedule = line.partition(':')
+        if not separator:
+            continue
+        label = label.strip().lower().translate(normalize)
+        if label == target:
+            return schedule.strip().casefold() not in {'', 'cerrado', 'closed', 'no'}
+        match = re.fullmatch(r'(.+?)\s+a\s+(.+)', label)
+        if match and match.group(1) in day_names and match.group(2) in day_names:
+            start, end = day_names.index(match.group(1)), day_names.index(match.group(2))
+            if start <= weekday - 1 <= end:
+                return schedule.strip().casefold() not in {'', 'cerrado', 'closed', 'no'}
+    return False
+
+
 @app.get('/api/v1/client/attendance')
 def client_attendance(year: int = Query(ge=2000, le=2200), month: int = Query(ge=1, le=12),
                       client: dict = Depends(active_client)) -> dict:
@@ -4165,6 +4199,7 @@ def client_attendance(year: int = Query(ge=2000, le=2200), month: int = Query(ge
             WHERE client_id = %s AND extract(year FROM local_date) = %s AND extract(month FROM local_date) = %s
             ORDER BY local_date""", (client['id'], year, month)).fetchall()
         gym = conn.execute("""SELECT (now() AT TIME ZONE g.timezone)::date AS today,
+                g.opening_hours,
                 EXISTS (SELECT 1 FROM memberships m WHERE m.client_id = %s
                     AND m.status = 'active' AND m.starts_on <= (now() AT TIME ZONE g.timezone)::date
                     AND m.ends_on >= (now() AT TIME ZONE g.timezone)::date) AS can_check_in
@@ -4186,12 +4221,15 @@ def client_attendance(year: int = Query(ge=2000, le=2200), month: int = Query(ge
                 next_session = _next_due_routine_session(
                     cur, client['id'], assignment['current_phase_id'],
                     assignment['started_on'], gym['today'])
+    gym_is_open = _gym_is_open(gym['opening_hours'], gym['today'].isoweekday())
     return {
         'days': [{'date': r['local_date'].isoformat(), 'checked_in_at': r['checked_in_at'].isoformat(), 'source': r['source']} for r in rows],
         'total': len(rows),
         'today': gym['today'].isoformat(),
-        'can_check_in': gym['can_check_in'],
-        'routine_days': [row['day_number'] for row in routine_days],
+        'can_check_in': gym['can_check_in'] and gym_is_open,
+        'gym_is_open': gym_is_open,
+        'routine_days': [row['day_number'] for row in routine_days
+                         if _gym_is_open(gym['opening_hours'], row['day_number'])],
         'next_session': ({
             'available_on': gym['today'].isoformat(),
             'scheduled_for_date': next_session['scheduled_for_date'].isoformat(),
@@ -4203,13 +4241,21 @@ def client_attendance(year: int = Query(ge=2000, le=2200), month: int = Query(ge
 @app.post('/api/v1/client/attendance/check-in', status_code=201)
 def client_attendance_check_in(client: dict = Depends(active_client)) -> dict:
     with pool.connection() as conn:
-        membership = conn.execute("""SELECT (now() AT TIME ZONE g.timezone)::date AS today
-            FROM gyms g WHERE g.id = %s AND EXISTS (
+        gym = conn.execute("""SELECT (now() AT TIME ZONE g.timezone)::date AS today,
+                g.opening_hours
+            FROM gyms g WHERE g.id = %s""", (client['gym_id'],)).fetchone()
+        if gym is None:
+            raise _problem(404, 'GYM_NOT_FOUND', 'No encontramos el gimnasio.')
+        if not _gym_is_open(gym['opening_hours'], gym['today'].isoweekday()):
+            raise _problem(403, 'GYM_CLOSED',
+                           'El gimnasio está cerrado hoy; no se puede registrar asistencia.')
+        membership = conn.execute("""SELECT %s::date AS today
+            WHERE EXISTS (
                 SELECT 1 FROM memberships m WHERE m.client_id = %s
                     AND m.status = 'active'
-                    AND m.starts_on <= (now() AT TIME ZONE g.timezone)::date
-                    AND m.ends_on >= (now() AT TIME ZONE g.timezone)::date
-            )""", (client['gym_id'], client['id'])).fetchone()
+                    AND m.starts_on <= %s::date
+                    AND m.ends_on >= %s::date
+            )""", (gym['today'], client['id'], gym['today'], gym['today'])).fetchone()
         if membership is None:
             raise _problem(403, 'ACTIVE_MEMBERSHIP_REQUIRED',
                            'Necesitas una membresía activa para registrar asistencia.')
@@ -4237,18 +4283,26 @@ def _next_due_routine_session(cur, client_id: uuid.UUID, phase_id: uuid.UUID,
     # A missed session rolls forward within the current gym week. On Monday,
     # last week's unfinished sessions expire instead of accumulating forever.
     week_start = today - timedelta(days=today.isoweekday() - 1)
-    return cur.execute("""SELECT dates.d::date AS scheduled_for_date,
-                extract(isodow FROM dates.d)::integer AS day_number
+    candidates = cur.execute("""SELECT dates.d::date AS scheduled_for_date,
+                extract(isodow FROM dates.d)::integer AS day_number,
+                g.opening_hours
             FROM generate_series(GREATEST(%s::date, %s::date), %s::date,
                                  interval '1 day') AS dates(d)
+            JOIN users u ON u.id = %s
+            JOIN gyms g ON g.id = u.gym_id
             WHERE EXISTS (SELECT 1 FROM routine_exercises re
                 WHERE re.phase_id = %s AND re.active
                   AND re.day_number = extract(isodow FROM dates.d)::integer)
               AND NOT EXISTS (SELECT 1 FROM workout_completions wc
                 WHERE wc.phase_id = %s AND wc.client_id = %s
                   AND wc.scheduled_for_date = dates.d::date)
-            ORDER BY dates.d LIMIT 1""",
-        (started_on, week_start, today, phase_id, phase_id, client_id)).fetchone()
+            ORDER BY dates.d""",
+        (started_on, week_start, today, client_id, phase_id, phase_id, client_id)).fetchall()
+    for candidate in candidates:
+        # Do not roll a missed session onto a date the gym is closed.
+        if _gym_is_open(candidate['opening_hours'], candidate['day_number']):
+            return candidate
+    return None
 
 
 @app.get('/api/v1/client/routine')
@@ -4258,7 +4312,8 @@ def client_routine(day: int = Query(ge=1, le=7), client: dict = Depends(active_c
         assignment = conn.execute("""SELECT cra.id AS assignment_id, cra.current_phase_id, cra.phase_started_at,
                 (cra.phase_started_at AT TIME ZONE g.timezone)::date AS started_on,
                 r.id AS routine_id, r.trainer_id, r.name AS routine_name, r.goal, r.days_per_week,
-                rp.phase_number, rp.name AS phase_name, rp.status AS phase_status
+                rp.phase_number, rp.name AS phase_name, rp.status AS phase_status,
+                g.opening_hours AS gym_opening_hours
             FROM client_routine_assignments cra JOIN routines r ON r.id = cra.routine_id
             JOIN gyms g ON g.id = r.gym_id
             JOIN routine_phases rp ON rp.id = cra.current_phase_id AND rp.status = 'published'
@@ -4267,6 +4322,17 @@ def client_routine(day: int = Query(ge=1, le=7), client: dict = Depends(active_c
         if assignment is None:
             return {'assigned': False, 'exercises': []}
         today = conn.execute("SELECT (now() AT TIME ZONE timezone)::date AS d FROM gyms WHERE id = %s", (client['gym_id'],)).fetchone()['d']
+        if day < today.isoweekday() or not _gym_is_open(assignment['gym_opening_hours'], day):
+            return {
+                'assigned': True,
+                'routine_name': assignment['routine_name'],
+                'phase_name': assignment['phase_name'],
+                'phase_number': assignment['phase_number'],
+                'goal': assignment['goal'],
+                'day_unavailable': True,
+                'day_unavailable_reason': 'past' if day < today.isoweekday() else 'closed',
+                'exercises': [],
+            }
         display_day = day
         due_session = None
         completed = None
@@ -4380,8 +4446,11 @@ def client_historical_routine(phase_id: uuid.UUID,
     with pool.connection() as conn:
         phase = conn.execute("""SELECT r.id AS routine_id, r.trainer_id,
                 r.name AS routine_name, r.goal, r.days_per_week,
-                p.id AS phase_id, p.phase_number, p.name AS phase_name
+                p.id AS phase_id, p.phase_number, p.name AS phase_name,
+                g.opening_hours AS gym_opening_hours,
+                (now() AT TIME ZONE g.timezone)::date AS today
             FROM routine_phases p JOIN routines r ON r.id = p.routine_id
+            JOIN gyms g ON g.id = r.gym_id
             WHERE p.id = %s AND p.status = 'published'
               AND (
                 EXISTS (
@@ -4402,6 +4471,17 @@ def client_historical_routine(phase_id: uuid.UUID,
         if phase is None:
             raise _problem(404, 'HISTORICAL_PHASE_NOT_FOUND',
                            'No encontramos esta fase anterior en tu historial.')
+        if day < phase['today'].isoweekday() or not _gym_is_open(phase['gym_opening_hours'], day):
+            return {
+                'assigned': True,
+                'historical': True,
+                'routine_name': phase['routine_name'],
+                'phase_name': phase['phase_name'],
+                'phase_number': phase['phase_number'],
+                'day_unavailable': True,
+                'day_unavailable_reason': 'past' if day < phase['today'].isoweekday() else 'closed',
+                'exercises': [],
+            }
         exercises = conn.execute("""SELECT re.id, re.day_number, re.position,
                 re.name, re.sets, re.reps, re.rest_seconds,
                 COALESCE(re.instructions, ec.instructions) AS instructions,
@@ -4449,7 +4529,9 @@ def complete_client_exercise(exercise_id: uuid.UUID, payload: WorkoutSetProgress
     with pool.connection() as conn:
         with conn.cursor() as cur:
             assignment = cur.execute("""SELECT cra.current_phase_id,
-                    (now() AT TIME ZONE g.timezone)::date AS today
+                    (cra.phase_started_at AT TIME ZONE g.timezone)::date AS started_on,
+                    (now() AT TIME ZONE g.timezone)::date AS today,
+                    g.opening_hours
                 FROM client_routine_assignments cra
                 JOIN gyms g ON g.id = %s
                 WHERE cra.client_id = %s AND cra.ended_at IS NULL LIMIT 1""",
@@ -4457,12 +4539,24 @@ def complete_client_exercise(exercise_id: uuid.UUID, payload: WorkoutSetProgress
             if assignment is None:
                 raise _problem(404, 'ROUTINE_NOT_ASSIGNED',
                                'Todavía no tienes una rutina asignada.')
-            exercise = cur.execute("""SELECT id, sets FROM routine_exercises
+            if not _gym_is_open(assignment['opening_hours'], assignment['today'].isoweekday()):
+                raise _problem(403, 'GYM_CLOSED',
+                               'El gimnasio está cerrado hoy; no se puede completar la rutina.')
+            due_session = _next_due_routine_session(
+                cur, client['id'], assignment['current_phase_id'],
+                assignment['started_on'], assignment['today'])
+            if due_session is None:
+                raise _problem(409, 'NO_DUE_WORKOUT',
+                               'Hoy no hay una rutina pendiente para completar.')
+            exercise = cur.execute("""SELECT id, sets, day_number FROM routine_exercises
                 WHERE id = %s AND phase_id = %s AND active""",
                 (exercise_id, assignment['current_phase_id'])).fetchone()
             if exercise is None:
                 raise _problem(404, 'EXERCISE_NOT_IN_ROUTINE',
                                'Este ejercicio no pertenece a tu rutina activa.')
+            if exercise['day_number'] != due_session['day_number']:
+                raise _problem(409, 'EXERCISE_NOT_DUE',
+                               'Ese ejercicio no corresponde a la sesión disponible hoy.')
             if payload.sets_completed > exercise['sets']:
                 raise _problem(422, 'INVALID_SET_PROGRESS', 'La cantidad de series supera la indicada para el ejercicio.')
             if cur.execute("""SELECT 1 FROM workout_completions
@@ -4492,13 +4586,17 @@ def complete_client_workout(payload: WorkoutCompletionRequest,
         with conn.cursor() as cur:
             row = cur.execute("""SELECT cra.current_phase_id,
                     (cra.phase_started_at AT TIME ZONE g.timezone)::date AS started_on,
-                    (now() AT TIME ZONE g.timezone)::date AS today
+                    (now() AT TIME ZONE g.timezone)::date AS today,
+                    g.opening_hours
                 FROM client_routine_assignments cra JOIN users u ON u.id = cra.client_id
                 JOIN gyms g ON g.id = u.gym_id JOIN routine_phases rp ON rp.id = cra.current_phase_id AND rp.status = 'published'
                 WHERE cra.client_id = %s AND cra.ended_at IS NULL LIMIT 1 FOR UPDATE OF cra""",
                 (client['id'],)).fetchone()
             if row is None:
                 raise _problem(404, 'ROUTINE_NOT_ASSIGNED', 'Todavía no tienes una rutina asignada.')
+            if not _gym_is_open(row['opening_hours'], row['today'].isoweekday()):
+                raise _problem(403, 'GYM_CLOSED',
+                               'El gimnasio está cerrado hoy; no se puede completar la rutina.')
             due_session = _next_due_routine_session(
                 cur, client['id'], row['current_phase_id'], row['started_on'], row['today'])
             if due_session is None:

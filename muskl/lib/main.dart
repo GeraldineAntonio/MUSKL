@@ -179,18 +179,24 @@ class _MusklAppState extends State<MusklApp> {
               themeAnimationDuration: Duration.zero,
               routerConfig: _router,
               builder: (context, child) {
-                final media = MediaQuery.of(context);
-                final systemScale = media.textScaler.scale(1);
-                final effectiveScale =
-                    (systemScale * textScale).clamp(0.75, 1.5).toDouble();
-                return MediaQuery(
-                  data: media.copyWith(
-                    textScaler: TextScaler.linear(effectiveScale),
-                  ),
-                  child: BirthdayCelebrationLayer(
-                    greeting: birthdayGreetingNotifier,
-                    child: child ?? const SizedBox.shrink(),
-                  ),
+                return ValueListenableBuilder<ThemeMode>(
+                  valueListenable: appThemeModeNotifier,
+                  builder: (context, mode, routedChild) {
+                    AppColors.isLightMode = mode == ThemeMode.light;
+                    final media = MediaQuery.of(context);
+                    final systemScale = media.textScaler.scale(1);
+                    final effectiveScale =
+                        (systemScale * textScale).clamp(0.75, 1.5).toDouble();
+                    return MediaQuery(
+                      data: media.copyWith(
+                        textScaler: TextScaler.linear(effectiveScale),
+                      ),
+                      child: BirthdayCelebrationLayer(
+                        greeting: birthdayGreetingNotifier,
+                        child: routedChild ?? child ?? const SizedBox.shrink(),
+                      ),
+                    );
+                  },
                 );
               },
             ),

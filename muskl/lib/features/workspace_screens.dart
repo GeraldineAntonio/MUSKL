@@ -807,14 +807,6 @@ class AccessibilitySettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ]),
-                  const SizedBox(height: 14),
-                  Row(children: [
-                    _themePreviewSwatch(AppColors.bg, 'Fondo'),
-                    const SizedBox(width: 8),
-                    _themePreviewSwatch(AppColors.surface, 'Tarjetas'),
-                    const SizedBox(width: 8),
-                    _themePreviewSwatch(AppColors.red, 'Acento'),
-                  ]),
                 ],
               ),
             ),
@@ -887,7 +879,7 @@ Widget _appearanceChoice({
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 90),
+        duration: Duration.zero,
         constraints: const BoxConstraints(minHeight: 46),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
         decoration: BoxDecoration(
@@ -960,24 +952,6 @@ Widget _section(String title, {String? action, VoidCallback? onAction}) =>
               onPressed: onAction,
               child: Text(action, style: const TextStyle(color: AppColors.red)))
       ]),
-    );
-
-Widget _themePreviewSwatch(Color color, String label) => Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            height: 28,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: AppColors.surfaceHigh),
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(label, style: const TextStyle(fontSize: 12)),
-        ],
-      ),
     );
 
 class _CalendarLegend extends StatelessWidget {
@@ -1530,6 +1504,8 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
     with WidgetsBindingObserver {
   late int _day;
   late Future<Map<String, dynamic>> _routine;
+  Set<int> _openGymDays = {1, 2, 3, 4, 5, 6, 7};
+  bool _gymScheduleLoading = true;
   String? _historyPhaseId;
   final Stopwatch _workoutClock = Stopwatch();
   final FlutterTts _speech = FlutterTts();
@@ -1559,6 +1535,36 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     _configureSpeech();
     _load();
+    _loadGymSchedule();
+  }
+
+  Future<void> _loadGymSchedule() async {
+    try {
+      final dashboard = await authController.clientDashboard();
+      if (!mounted) return;
+      final openDays = _openGymWeekdays(dashboard['gym_opening_hours']);
+      final today = DateTime.now().weekday;
+      final availableDays = openDays.where((day) => day >= today).toList()
+        ..sort();
+      setState(() {
+        _openGymDays = openDays;
+        _gymScheduleLoading = false;
+        if (_historyPhaseId == null &&
+            !availableDays.contains(_day) &&
+            availableDays.isNotEmpty) {
+          _day = availableDays.first;
+          _load();
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _gymScheduleLoading = false);
+    }
+  }
+
+  List<int> _availableRoutineDays() {
+    final days = _openGymDays.toList()..sort();
+    final today = DateTime.now().weekday;
+    return days.where((day) => day >= today).toList();
   }
 
   Future<void> _configureSpeech() async {
@@ -1845,28 +1851,55 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
       items: _clientNav,
       selected: 1,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          for (var i = 0; i < 7; i++)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: InkWell(
-                  onTap: () => setState(() {
-                    _day = i + 1;
-                    _load();
-                  }),
-                  child: MusklCard(
-                    selected: _day == i + 1,
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    child: Text(
-                        ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'][i],
+        if (_gymScheduleLoading)
+          const LinearProgressIndicator(minHeight: 2)
+        else if (_availableRoutineDays().isEmpty)
+          const MusklCard(
+              child: Text(
+                  'El gimnasio está cerrado el resto de esta semana. Podrás consultar la rutina cuando haya un día abierto.'))
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final day in _availableRoutineDays()) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    onTap: () => setState(() {
+                      _day = day;
+                      _load();
+                    }),
+                    child: MusklCard(
+                      selected: _day == day,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 9),
+                      child: Text(
+                        const [
+                          'LUN',
+                          'MAR',
+                          'MIÉ',
+                          'JUE',
+                          'VIE',
+                          'SÁB',
+                          'DOM'
+                        ][day - 1],
                         textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12)),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
+            ]),
+          ),
+        if (!_gymScheduleLoading && _historyPhaseId == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Solo puedes consultar los días abiertos desde hoy hasta el domingo. Los días anteriores ya no están disponibles.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11),
             ),
-        ]),
+          ),
         Padding(
           padding: const EdgeInsets.only(top: 5, bottom: 4),
           child: Row(
@@ -1935,12 +1968,23 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
         FutureBuilder<Map<String, dynamic>>(
           future: _routine,
           builder: (context, snapshot) {
+            if (!_gymScheduleLoading &&
+                _historyPhaseId == null &&
+                _availableRoutineDays().isEmpty) {
+              return const SizedBox.shrink();
+            }
             if (snapshot.connectionState == ConnectionState.waiting)
               return const Center(child: CircularProgressIndicator());
             if (snapshot.hasError)
               return Text('No se pudo cargar tu rutina: ${snapshot.error}',
                   style: const TextStyle(color: AppColors.red));
             final data = snapshot.data ?? {};
+            if (data['day_unavailable'] == true) {
+              return MusklCard(
+                  child: Text(data['day_unavailable_reason'] == 'closed'
+                      ? 'El gimnasio está cerrado ese día, por eso no se muestra la rutina ni se puede registrar asistencia.'
+                      : 'Ese día ya pasó. La rutina solo está disponible desde hoy hasta el domingo.'));
+            }
             if (data['assigned'] != true)
               return const Column(children: [
                 MusklCard(
@@ -2630,6 +2674,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     onPressed:
                         _checkingIn || alreadyCheckedIn ? null : _checkIn,
                   )
+                else if (data['gym_is_open'] == false)
+                  MusklCard(
+                      child: Row(children: [
+                    Icon(Icons.event_busy, color: AppColors.accent),
+                    SizedBox(width: 10),
+                    Expanded(
+                        child: Text(
+                            'El gimnasio está cerrado hoy. La asistencia se podrá registrar en un día de apertura.')),
+                  ]))
                 else
                   MusklCard(
                       child: Row(children: [
@@ -4263,6 +4316,8 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
   String activeDay = 'LUN';
   bool saving = false;
   bool loadingPhaseTemplate = false;
+  bool loadingGymSchedule = true;
+  Set<int> openGymDays = {1, 2, 3, 4, 5, 6, 7};
   String? error;
   @override
   void dispose() {
@@ -4273,7 +4328,48 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
   @override
   void initState() {
     super.initState();
+    _loadGymSchedule();
     if (widget.routineId != null) _loadPhaseTemplate();
+  }
+
+  Future<void> _loadGymSchedule() async {
+    try {
+      final profile = widget.adminMode
+          ? await authController.adminGym()
+          : await authController.trainerProfile();
+      if (!mounted) return;
+      final schedule = profile['gym_opening_hours'] ?? profile['opening_hours'];
+      final available = _openGymWeekdays(schedule);
+      const dayNumbers = {
+        'LUN': 1,
+        'MAR': 2,
+        'MIÉ': 3,
+        'JUE': 4,
+        'VIE': 5,
+        'SÁB': 6,
+        'DOM': 7,
+      };
+      setState(() {
+        openGymDays = available;
+        loadingGymSchedule = false;
+        selectedDays.removeWhere((day) => !available.contains(dayNumbers[day]));
+        exercisesByDay
+            .removeWhere((day, _) => !available.contains(dayNumbers[day]));
+        if (selectedDays.length < 3) {
+          for (final day in dayNumbers.keys) {
+            if (available.contains(dayNumbers[day])) selectedDays.add(day);
+            if (selectedDays.length >= 3) break;
+          }
+        }
+        if (selectedDays.isNotEmpty && !selectedDays.contains(activeDay)) {
+          activeDay = selectedDays.first;
+        } else if (selectedDays.isEmpty) {
+          activeDay = '';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => loadingGymSchedule = false);
+    }
   }
 
   Future<void> _loadPhaseTemplate() async {
@@ -4299,7 +4395,11 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
           int.tryParse(targetPhase['phase_number'].toString()) ?? 1;
       final activeDays = exercises
           .where((exercise) =>
-              int.tryParse(exercise['phase_number'].toString()) == phaseNumber)
+              int.tryParse(exercise['phase_number'].toString()) ==
+                  phaseNumber &&
+              (loadingGymSchedule ||
+                  openGymDays.contains(
+                      int.tryParse(exercise['day_number'].toString()))))
           .map((exercise) => int.tryParse(exercise['day_number'].toString()))
           .whereType<int>()
           .toSet()
@@ -4319,8 +4419,10 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
           ..clear()
           ..addAll(
               activeDays.map((day) => dayLabels[day]!).whereType<String>());
-        if (selectedDays.isEmpty) selectedDays.addAll(['LUN', 'MIÉ', 'VIE']);
-        activeDay = selectedDays.first;
+        if (selectedDays.isEmpty && loadingGymSchedule) {
+          selectedDays.addAll(['LUN', 'MIÉ', 'VIE']);
+        }
+        if (selectedDays.isNotEmpty) activeDay = selectedDays.first;
         name.text = editing
             ? targetPhase['name'].toString()
             : 'Fase ${phaseNumber + 1}';
@@ -4488,7 +4590,7 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
   }
 
   Future<void> _editScheduledDays() async {
-    if (widget.routineId != null) return;
+    if (widget.routineId != null || loadingGymSchedule) return;
     final draft = Set<String>.from(selectedDays);
     final result = await showModalBottomSheet<Set<String>>(
       context: context,
@@ -4512,6 +4614,15 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
               Wrap(
                 spacing: 7,
                 children: ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM']
+                    .where((day) => openGymDays.contains(const {
+                          'LUN': 1,
+                          'MAR': 2,
+                          'MIÉ': 3,
+                          'JUE': 4,
+                          'VIE': 5,
+                          'SÁB': 6,
+                          'DOM': 7,
+                        }[day]))
                     .map((day) => FilterChip(
                           label: Text(day),
                           selected: draft.contains(day),
@@ -4563,21 +4674,28 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
   }
 
   Future<void> _saveRoutine() async {
-    if (saving || loadingPhaseTemplate) return;
+    if (saving || loadingPhaseTemplate || loadingGymSchedule) return;
+    const dayNumber = {
+      'LUN': 1,
+      'MAR': 2,
+      'MIÉ': 3,
+      'JUE': 4,
+      'VIE': 5,
+      'SÁB': 6,
+      'DOM': 7
+    };
+    if (openGymDays.length < 3 ||
+        selectedDays.length < 3 ||
+        selectedDays.any((day) => !openGymDays.contains(dayNumber[day]))) {
+      setState(() => error =
+          'La rutina debe usar al menos tres días en que el gimnasio esté abierto.');
+      return;
+    }
     setState(() {
       saving = true;
       error = null;
     });
     try {
-      const dayNumber = {
-        'LUN': 1,
-        'MAR': 2,
-        'MIÉ': 3,
-        'JUE': 4,
-        'VIE': 5,
-        'SÁB': 6,
-        'DOM': 7
-      };
       final phaseDays = selectedDays.map((day) => dayNumber[day]!).toList()
         ..sort();
       final List<Map<String, dynamic>> phaseExercises = [
@@ -4675,7 +4793,9 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
   Widget build(BuildContext context) {
     final phaseMode = widget.routineId != null;
     final editingPhase = widget.phaseId != null;
-    final canSave = selectedDays.length >= 3 &&
+    final canSave = !loadingGymSchedule &&
+        openGymDays.length >= 3 &&
+        selectedDays.length >= 3 &&
         selectedDays.every((day) => (exercisesByDay[day] ?? []).isNotEmpty) &&
         name.text.trim().isNotEmpty &&
         !saving &&
@@ -4791,6 +4911,12 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
               style: TextButton.styleFrom(foregroundColor: AppColors.accent),
             ),
         ]),
+        if (loadingGymSchedule)
+          const LinearProgressIndicator(color: AppColors.red),
+        if (!loadingGymSchedule && openGymDays.length < 3)
+          const MusklCard(
+              child: Text(
+                  'El gimnasio debe tener al menos tres días abiertos por semana para crear una rutina.')),
         if (phaseMode && loadingPhaseTemplate)
           const LinearProgressIndicator(color: AppColors.red),
         if (phaseMode && !loadingPhaseTemplate)
@@ -4802,7 +4928,17 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(children: [
-            for (final day in dayLabels.where(selectedDays.contains)) ...[
+            for (final day in dayLabels.where((day) =>
+                selectedDays.contains(day) &&
+                openGymDays.contains(const {
+                  'LUN': 1,
+                  'MAR': 2,
+                  'MIÉ': 3,
+                  'JUE': 4,
+                  'VIE': 5,
+                  'SÁB': 6,
+                  'DOM': 7,
+                }[day]))) ...[
               _routineDayChip(
                   day, activeDay == day, () => setState(() => activeDay = day)),
               const SizedBox(width: 7),
@@ -5012,6 +5148,19 @@ Map<String, String> _readGymHours(Map<String, dynamic> value) {
     }
   }
   return result;
+}
+
+Set<int> _openGymWeekdays(Object? schedule) {
+  if (schedule is! Map || schedule.isEmpty) {
+    return {1, 2, 3, 4, 5, 6, 7};
+  }
+  final hours = _readGymHours(Map<String, dynamic>.from(schedule));
+  return {
+    for (var i = 0; i < _weekDays.length; i++)
+      if ((hours[_weekDays[i]] ?? 'Cerrado').trim().isNotEmpty &&
+          (hours[_weekDays[i]] ?? 'Cerrado').trim().toLowerCase() != 'cerrado')
+        i + 1,
+  };
 }
 
 class _GymDayHoursEditor extends StatelessWidget {

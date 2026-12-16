@@ -11,10 +11,12 @@ class ClientHomeContent extends StatelessWidget {
     super.key,
     required this.data,
     required this.onNavigate,
+    required this.onDismissAnnouncement,
   });
 
   final Map<String, dynamic> data;
   final ValueChanged<String> onNavigate;
+  final ValueChanged<String> onDismissAnnouncement;
 
   @override
   Widget build(BuildContext context) {
@@ -204,39 +206,44 @@ class ClientHomeContent extends StatelessWidget {
             in (data['gym_announcements'] as List? ?? const []))
           Builder(builder: (context) {
             final notice = Map<String, dynamic>.from(rawNotice as Map);
+            final announcementId = notice['id']?.toString() ?? '';
+            final notificationId = notice['notification_id']?.toString() ?? '';
             return Padding(
               padding: const EdgeInsets.only(top: 10),
               child: MusklCard(
                 selected: true,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.campaign_outlined,
-                        color: AppColors.red, size: 24),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                              notice['title']?.toString() ??
-                                  'Aviso del gimnasio',
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w900)),
-                          const SizedBox(height: 4),
-                          Text(notice['body']?.toString() ?? ''),
-                          if (notice['expires_at'] != null) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              'Vigente hasta ${DateTime.tryParse(notice['expires_at'].toString())?.toLocal().toString().substring(0, 16) ?? ''}',
-                              style: TextStyle(
-                                  color: AppColors.textMuted, fontSize: 11),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: ListTile(
+                  leading: Icon(Icons.campaign_outlined,
+                      color: AppColors.textAccent),
+                  title: Text(
+                    notice['title']?.toString() ?? 'Aviso del gimnasio',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  subtitle: Text(
+                    notice['body']?.toString() ?? '',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: announcementId.isEmpty
+                      ? null
+                      : () => onNavigate(Uri(
+                            path: '/home/announcements',
+                            queryParameters: {
+                              'id': announcementId,
+                              if (notificationId.isNotEmpty)
+                                'notification_id': notificationId,
+                            },
+                          ).toString()),
+                  trailing: IconButton(
+                    tooltip: 'Quitar notificación',
+                    onPressed: notificationId.isEmpty
+                        ? null
+                        : () => onDismissAnnouncement(notificationId),
+                    icon: const Icon(Icons.close),
+                  ),
                 ),
               ),
             );

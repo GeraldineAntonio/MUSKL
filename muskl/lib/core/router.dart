@@ -205,6 +205,13 @@ GoRouter buildRouter(AuthController auth) {
           path: '/home/notifications',
           builder: (_, __) => const NotificationSettingsScreen()),
       GoRoute(
+        path: '/home/announcements',
+        builder: (_, state) => GymAnnouncementsBoardScreen(
+          initialAnnouncementId: state.uri.queryParameters['id'],
+          notificationId: state.uri.queryParameters['notification_id'],
+        ),
+      ),
+      GoRoute(
           path: '/home/accessibility',
           builder: (_, __) => const AccessibilitySettingsScreen()),
       GoRoute(
@@ -234,6 +241,13 @@ GoRouter buildRouter(AuthController auth) {
       GoRoute(
           path: '/trainer/notifications',
           builder: (_, __) => const NotificationSettingsScreen()),
+      GoRoute(
+        path: '/trainer/announcements',
+        builder: (_, state) => GymAnnouncementsBoardScreen(
+          initialAnnouncementId: state.uri.queryParameters['id'],
+          notificationId: state.uri.queryParameters['notification_id'],
+        ),
+      ),
       GoRoute(
           path: '/trainer/accessibility',
           builder: (_, __) => const AccessibilitySettingsScreen()),

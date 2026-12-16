@@ -3,6 +3,7 @@ package mx.muskl.muskl
 import android.app.NotificationChannel
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
@@ -21,6 +22,7 @@ class MainActivity : FlutterActivity() {
     private val cameraPermissionRequestCode = 7412
     private val locationPermissionRequestCode = 7413
     private var pendingPermissionResult: MethodChannel.Result? = null
+    private var nativeNotificationChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,10 +116,17 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(
+        nativeNotificationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "mx.muskl.muskl/notifications",
-        ).setMethodCallHandler { call, result ->
+        )
+        nativeNotificationChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "getOpenedNotification") {
+                val values = notificationData(intent)
+                values?.keys?.forEach { intent.removeExtra("muskl_$it") }
+                result.success(values)
+                return@setMethodCallHandler
+            }
             if (call.method != "show") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -133,6 +142,19 @@ class MainActivity : FlutterActivity() {
 
             val title = call.argument<String>("title") ?: "MUSKL"
             val body = call.argument<String>("body") ?: "Tienes un aviso nuevo."
+            val notificationId = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("muskl_kind", call.argument<String>("kind"))
+                putExtra("muskl_notification_id", call.argument<String>("notification_id"))
+                putExtra("muskl_announcement_id", call.argument<String>("announcement_id"))
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                notificationId,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
             val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 Notification.Builder(this, notificationChannelId)
             } else {
@@ -144,10 +166,11 @@ class MainActivity : FlutterActivity() {
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
             getSystemService(NotificationManager::class.java)
-                .notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
+                .notify(notificationId, notification)
             result.success(true)
         }
 
@@ -204,6 +227,26 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationData(intent)?.let { data ->
+            nativeNotificationChannel?.invokeMethod("opened", data)
+        }
+    }
+
+    private fun notificationData(intent: Intent): Map<String, String>? {
+        val kind = intent.getStringExtra("muskl_kind") ?: return null
+        val data = mutableMapOf("kind" to kind)
+        intent.getStringExtra("muskl_notification_id")?.let {
+            data["notification_id"] = it
+        }
+        intent.getStringExtra("muskl_announcement_id")?.let {
+            data["announcement_id"] = it
+        }
+        return data
     }
 
     @Deprecated("Deprecated in Android, still used by ActivityCompat callback")

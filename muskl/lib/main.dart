@@ -69,6 +69,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   final _appUpdateService = AppUpdateService();
   StreamSubscription<(String, String)>? _pushSubscription;
   StreamSubscription<void>? _appUpdateSubscription;
+  StreamSubscription<Map<String, String>>? _openedNotificationSubscription;
   String? _birthdayCheckKey;
   bool _checkingAppUpdate = false;
   bool _showingAppUpdate = false;
@@ -92,11 +93,34 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     _appUpdateSubscription = pushNotificationService.appUpdateEvents.listen(
       (_) => unawaited(_checkForAppUpdate()),
     );
+    _openedNotificationSubscription =
+        pushNotificationService.openedNotifications.listen(
+      _openGymAnnouncementFromPush,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_requestEntryPermissionsOnce().then((_) {
         _checkForAppUpdate();
       }));
     });
+  }
+
+  void _openGymAnnouncementFromPush(Map<String, String> data) {
+    if (data['kind'] != 'gym_announcement') return;
+    final role = authController.session?.role;
+    final path = switch (role) {
+      UserRole.client => '/home/announcements',
+      UserRole.trainer => '/trainer/announcements',
+      _ => null,
+    };
+    final announcementId = data['announcement_id'];
+    if (path == null || announcementId == null || announcementId.isEmpty) {
+      return;
+    }
+    _router.push(Uri(path: path, queryParameters: {
+      'id': announcementId,
+      if (data['notification_id'] != null)
+        'notification_id': data['notification_id']!,
+    }).toString());
   }
 
   @override
@@ -364,6 +388,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     authController.removeListener(_onSessionChanged);
     _pushSubscription?.cancel();
     _appUpdateSubscription?.cancel();
+    _openedNotificationSubscription?.cancel();
     super.dispose();
   }
 

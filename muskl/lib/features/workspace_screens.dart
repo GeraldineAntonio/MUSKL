@@ -344,11 +344,24 @@ class _NotificationSettingsScreenState
         null => Future.value(const <Map<String, dynamic>>[]),
       };
 
-  void _openNotification(Map<String, dynamic> notification) {
+  Future<void> _openNotification(Map<String, dynamic> notification) async {
     final payload = notification['payload'] is Map
         ? Map<String, dynamic>.from(notification['payload'] as Map)
         : <String, dynamic>{};
-    if (_role == UserRole.client &&
+    if (notification['kind'] == 'gym_announcement' &&
+        payload['announcement_id'] != null) {
+      final path = switch (_role) {
+        UserRole.client => '/home/announcements',
+        UserRole.trainer => '/trainer/announcements',
+        _ => null,
+      };
+      if (path != null) {
+        await context.push(Uri(path: path, queryParameters: {
+          'id': payload['announcement_id'].toString(),
+          'notification_id': notification['id'].toString(),
+        }).toString());
+      }
+    } else if (_role == UserRole.client &&
         notification['kind'] == 'new_phase_available') {
       context.push('/home/phase-available');
     } else if (_role == UserRole.admin &&
@@ -742,6 +755,195 @@ class _NotificationSettingsScreenState
                     Icons.person_off_outlined),
               ],
             ]),
+    );
+  }
+}
+
+class GymAnnouncementsBoardScreen extends StatefulWidget {
+  const GymAnnouncementsBoardScreen({
+    super.key,
+    this.initialAnnouncementId,
+    this.notificationId,
+  });
+
+  final String? initialAnnouncementId;
+  final String? notificationId;
+
+  @override
+  State<GymAnnouncementsBoardScreen> createState() =>
+      _GymAnnouncementsBoardScreenState();
+}
+
+class _GymAnnouncementsBoardScreenState
+    extends State<GymAnnouncementsBoardScreen> {
+  late Future<List<Map<String, dynamic>>> _announcements;
+  late final UserRole? _role = authController.session?.role;
+  String? _selectedId;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedId = widget.initialAnnouncementId;
+    _announcements = authController.currentGymAnnouncements();
+    unawaited(_markNotificationRead());
+  }
+
+  Future<void> _markNotificationRead() async {
+    final id = widget.notificationId;
+    if (id == null || id.isEmpty) return;
+    try {
+      switch (_role) {
+        case UserRole.client:
+          await authController.markClientNotificationRead(notificationId: id);
+        case UserRole.trainer:
+          await authController.markTrainerNotificationRead(notificationId: id);
+        default:
+          return;
+      }
+    } catch (_) {
+      // The announcement board remains available if inbox acknowledgement fails.
+    }
+  }
+
+  String _dateLabel(Object? value) {
+    final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (date == null) return 'Vigente';
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final hour = date.hour.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
+    return 'Hasta $day/$month · $hour:$minute';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isClient = _role == UserRole.client;
+    return WorkspacePage(
+      title: 'Avisos',
+      kicker: 'DEL GIMNASIO',
+      items: isClient ? _clientNav : _trainerNav,
+      selected: isClient ? 3 : 4,
+      child: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _announcements,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Padding(
+              padding: EdgeInsets.all(28),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (snapshot.hasError) {
+            return MusklCard(
+              child:
+                  Text('No se pudieron cargar los avisos: ${snapshot.error}'),
+            );
+          }
+          final notices = snapshot.data ?? const [];
+          Map<String, dynamic>? selected;
+          for (final notice in notices) {
+            if (notice['id']?.toString() == _selectedId) {
+              selected = notice;
+              break;
+            }
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                  'Los avisos publicados por el gimnasio aparecen aquí hasta su fecha de vencimiento.'),
+              if (selected != null) ...[
+                _section('Aviso completo'),
+                MusklCard(
+                  selected: true,
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(Icons.campaign_rounded,
+                                color: AppColors.textAccent, size: 24),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                selected['title']?.toString() ??
+                                    'Aviso del gimnasio',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w900),
+                              ),
+                            ),
+                          ]),
+                      const SizedBox(height: 12),
+                      Text(selected['body']?.toString() ?? '',
+                          style: const TextStyle(height: 1.45)),
+                      const SizedBox(height: 12),
+                      Text(_dateLabel(selected['expires_at']),
+                          style: TextStyle(
+                              color: AppColors.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+              _section('Tablero de avisos',
+                  action: selected == null ? null : 'Cerrar detalle',
+                  onAction: selected == null
+                      ? null
+                      : () => setState(() => _selectedId = null)),
+              if (notices.isEmpty)
+                const MusklCard(
+                  child: Text('No hay avisos vigentes por ahora.'),
+                ),
+              for (final notice in notices)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () =>
+                        setState(() => _selectedId = notice['id']?.toString()),
+                    child: MusklCard(
+                      child: Row(
+                        children: [
+                          Icon(Icons.campaign_outlined,
+                              color: AppColors.textAccent),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(notice['title']?.toString() ?? 'Aviso',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800)),
+                                const SizedBox(height: 4),
+                                Text(notice['body']?.toString() ?? '',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: AppColors.textMuted,
+                                        fontSize: 12)),
+                                const SizedBox(height: 4),
+                                Text(_dateLabel(notice['expires_at']),
+                                    style: TextStyle(
+                                        color: AppColors.textMuted,
+                                        fontSize: 10)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(Icons.chevron_right, color: AppColors.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1308,6 +1510,21 @@ class ClientDashboardScreen extends StatefulWidget {
 class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
   late Future<Map<String, dynamic>> _dashboard;
 
+  Future<void> _dismissAnnouncement(String notificationId) async {
+    try {
+      await authController.markClientNotificationRead(
+          notificationId: notificationId);
+      if (mounted) {
+        setState(() => _dashboard = authController.clientDashboard());
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('No se pudo quitar el aviso: $error')));
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1365,7 +1582,10 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
             await next;
           },
           child: ClientHomeContent(
-              data: data, onNavigate: (route) => context.push(route)),
+            data: data,
+            onNavigate: (route) => context.push(route),
+            onDismissAnnouncement: (id) => unawaited(_dismissAnnouncement(id)),
+          ),
         );
       });
 }
@@ -3471,6 +3691,11 @@ class _ClientProfileWorkspaceScreenState
                 _setting('Cambiar contraseña', 'Actualiza tus credenciales',
                     Icons.lock_outline,
                     onTap: () => context.push('/home/password')),
+                _setting(
+                    'Avisos del gimnasio',
+                    'Consulta los avisos vigentes y anteriores a su vencimiento',
+                    Icons.campaign_outlined,
+                    onTap: () => context.push('/home/announcements')),
                 _setting('Notificaciones', 'Elige qué avisos recibir',
                     Icons.notifications_active_outlined,
                     onTap: () => context.push(
@@ -3642,7 +3867,6 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
   String search = '';
   late Future<List<Map<String, dynamic>>> _clients;
   late Future<List<Map<String, dynamic>>> _notifications;
-  late Future<List<Map<String, dynamic>>> _gymAnnouncements;
   Timer? _assignmentRequestTimer;
 
   @override
@@ -3650,12 +3874,10 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
     super.initState();
     _loadClients();
     _notifications = authController.trainerNotifications();
-    _gymAnnouncements = authController.currentGymAnnouncements();
     _assignmentRequestTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
         setState(() {
           _notifications = authController.trainerNotifications();
-          _gymAnnouncements = authController.currentGymAnnouncements();
           _loadClients();
         });
       }
@@ -3673,7 +3895,14 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
 
   void _openTrainerNotification(Map<String, dynamic> notice) {
     final payload = Map<String, dynamic>.from(notice['payload'] as Map? ?? {});
-    if (notice['kind'] == 'client_activity' && payload['client_id'] != null) {
+    if (notice['kind'] == 'gym_announcement' &&
+        payload['announcement_id'] != null) {
+      context.push(Uri(path: '/trainer/announcements', queryParameters: {
+        'id': payload['announcement_id'].toString(),
+        'notification_id': notice['id'].toString(),
+      }).toString());
+    } else if (notice['kind'] == 'client_activity' &&
+        payload['client_id'] != null) {
       context.push(Uri(path: '/trainer/client', queryParameters: {
         'id': payload['client_id'].toString(),
         'name': notice['body'].toString().split(' completó').first,
@@ -3708,70 +3937,66 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
       selected: 0,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         FutureBuilder<List<Map<String, dynamic>>>(
-          future: _gymAnnouncements,
-          builder: (context, snapshot) {
-            final announcements = snapshot.data ?? [];
-            if (announcements.isEmpty) return const SizedBox.shrink();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _section('Avisos del gimnasio'),
-                for (final announcement in announcements)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: MusklCard(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.campaign_outlined,
-                              color: AppColors.red),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(announcement['title'].toString(),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800)),
-                                const SizedBox(height: 4),
-                                Text(announcement['body'].toString()),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-        FutureBuilder<List<Map<String, dynamic>>>(
             future: _notifications,
             builder: (context, snapshot) {
-              final notices = snapshot.data ?? [];
-              if (notices.isEmpty) return const SizedBox.shrink();
+              final allNotices = snapshot.data ?? [];
+              final announcements = allNotices
+                  .where((notice) => notice['kind'] == 'gym_announcement')
+                  .toList();
+              final notices = allNotices
+                  .where((notice) => notice['kind'] != 'gym_announcement')
+                  .toList();
+              if (allNotices.isEmpty) return const SizedBox.shrink();
               return Column(children: [
-                _section('Notificaciones'),
-                for (final notice in notices)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: MusklCard(
-                      child: ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.notifications_active_outlined,
-                            color: AppColors.accent),
-                        title: Text(notice['title'].toString()),
-                        subtitle: Text(notice['body'].toString()),
-                        onTap: () => _openTrainerNotification(notice),
-                        trailing: IconButton(
-                          tooltip: 'Quitar notificación',
-                          onPressed: () => _dismissTrainerNotification(notice),
-                          icon: const Icon(Icons.close),
+                if (announcements.isNotEmpty) ...[
+                  _section('Avisos del gimnasio'),
+                  for (final notice in announcements)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: MusklCard(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.campaign_outlined,
+                              color: AppColors.textAccent),
+                          title: Text(notice['title'].toString(),
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(notice['body'].toString(),
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                          onTap: () => _openTrainerNotification(notice),
+                          trailing: IconButton(
+                            tooltip: 'Quitar notificación',
+                            onPressed: () =>
+                                _dismissTrainerNotification(notice),
+                            icon: const Icon(Icons.close),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                ],
+                if (notices.isNotEmpty) ...[
+                  _section('Notificaciones'),
+                  for (final notice in notices)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: MusklCard(
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.notifications_active_outlined,
+                              color: AppColors.accent),
+                          title: Text(notice['title'].toString()),
+                          subtitle: Text(notice['body'].toString(),
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                          onTap: () => _openTrainerNotification(notice),
+                          trailing: IconButton(
+                            tooltip: 'Quitar notificación',
+                            onPressed: () =>
+                                _dismissTrainerNotification(notice),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ]);
             }),
         _section('Clientes asignados'),
@@ -5816,6 +6041,11 @@ class _TrainerSettingsScreenState extends State<TrainerSettingsScreen> {
               _setting('Cambiar contraseña',
                   'Actualiza tus credenciales de acceso', Icons.lock_outline,
                   onTap: _changePassword),
+              _setting(
+                  'Avisos del gimnasio',
+                  'Consulta los avisos vigentes del gimnasio',
+                  Icons.campaign_outlined,
+                  onTap: () => context.push('/trainer/announcements')),
               _setting('Notificaciones', 'Elige qué avisos recibir',
                   Icons.notifications_active_outlined,
                   onTap: () => context

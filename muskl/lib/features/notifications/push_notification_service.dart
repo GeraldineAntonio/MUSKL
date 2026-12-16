@@ -24,10 +24,14 @@ class PushNotificationService {
   final _foregroundNotifications =
       StreamController<(String, String)>.broadcast();
   final _appUpdateEvents = StreamController<void>.broadcast();
+  final _openedNotifications =
+      StreamController<Map<String, String>>.broadcast();
 
   Stream<(String, String)> get foregroundNotifications =>
       _foregroundNotifications.stream;
   Stream<void> get appUpdateEvents => _appUpdateEvents.stream;
+  Stream<Map<String, String>> get openedNotifications =>
+      _openedNotifications.stream;
 
   static const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
   static const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -67,6 +71,15 @@ class PushNotificationService {
 
   Future<bool> _initializeFirebase() async {
     try {
+      _nativeNotifications.setMethodCallHandler((call) async {
+        if (call.method == 'opened' && call.arguments is Map) {
+          _openedNotifications.add(Map<String, String>.from(
+            (call.arguments as Map).map(
+              (key, value) => MapEntry(key.toString(), value.toString()),
+            ),
+          ));
+        }
+      });
       if (Firebase.apps.isEmpty) {
         await Firebase.initializeApp(
           options: FirebaseOptions(
@@ -105,6 +118,7 @@ class PushNotificationService {
           unawaited(_showAndroidForegroundNotification(
             notification.title ?? 'MUSKL',
             notification.body ?? 'Tienes un aviso nuevo.',
+            message.data,
           ));
         }
         if (!isAppUpdate) {
@@ -115,15 +129,18 @@ class PushNotificationService {
         }
       });
       _openedMessageSubscription ??=
-          FirebaseMessaging.onMessageOpenedApp.listen((message) {
-        if (message.data['type'] == 'app_update') {
-          _appUpdateEvents.add(null);
-        }
-      });
+          FirebaseMessaging.onMessageOpenedApp.listen(_handleOpenedMessage);
       final initialMessage =
           await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage?.data['type'] == 'app_update') {
-        _appUpdateEvents.add(null);
+      _handleOpenedMessage(initialMessage);
+      try {
+        final nativeInitial = await _nativeNotifications
+            .invokeMapMethod<String, String>('getOpenedNotification');
+        if (nativeInitial != null && nativeInitial.isNotEmpty) {
+          _openedNotifications.add(nativeInitial);
+        }
+      } catch (_) {
+        // This method is available only on the Android host app.
       }
       return true;
     } catch (_) {
@@ -131,12 +148,27 @@ class PushNotificationService {
     }
   }
 
+  void _handleOpenedMessage(RemoteMessage? message) {
+    if (message == null) return;
+    if (message.data['type'] == 'app_update') {
+      _appUpdateEvents.add(null);
+      return;
+    }
+    if (message.data['kind'] == 'gym_announcement') {
+      _openedNotifications.add(Map<String, String>.fromEntries(
+        message.data.entries
+            .map((entry) => MapEntry(entry.key, entry.value.toString())),
+      ));
+    }
+  }
+
   Future<void> _showAndroidForegroundNotification(
-      String title, String body) async {
+      String title, String body, Map<String, dynamic> data) async {
     try {
       await _nativeNotifications.invokeMethod<void>('show', {
         'title': title,
         'body': body,
+        for (final entry in data.entries) entry.key: entry.value.toString(),
       });
     } catch (_) {
       // El mensaje sigue apareciendo dentro de la app si el canal nativo falla.

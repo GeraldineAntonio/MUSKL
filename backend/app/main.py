@@ -3681,7 +3681,7 @@ def _deliver_pending_notification_pushes() -> int:
     with pool.connection() as conn:
         with conn.cursor() as cur:
             events = cur.execute("""SELECT n.id, n.user_id, n.kind, n.title,
-                    n.body, u.role, u.push_notifications_enabled,
+                    n.body, n.payload, u.role, u.push_notifications_enabled,
                     COALESCE(cp.notification_preferences, '{}'::jsonb) AS client_preferences,
                     COALESCE(tp.notification_preferences, '{}'::jsonb) AS trainer_preferences,
                     COALESCE(u.admin_notification_preferences, '{}'::jsonb) AS admin_preferences
@@ -3715,6 +3715,12 @@ def _deliver_pending_notification_pushes() -> int:
                             data={
                                 'notification_id': str(event['id']),
                                 'kind': event['kind'],
+                                **({'announcement_id': str(
+                                    event['payload'].get('announcement_id'))}
+                                   if event['kind'] == 'gym_announcement'
+                                   and isinstance(event['payload'], dict)
+                                   and event['payload'].get('announcement_id')
+                                   else {}),
                             },
                             android=messaging.AndroidConfig(
                                 priority='high',
@@ -3970,9 +3976,16 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
             WHERE user_id = %s AND kind = 'new_phase_available' AND read_at IS NULL
             ORDER BY created_at DESC LIMIT 1""", (client['id'],)).fetchone()
         gym_announcements = conn.execute("""SELECT a.id, a.title, a.body,
-                a.starts_at, a.expires_at
+                a.starts_at, a.expires_at, inbox.id AS notification_id
             FROM gym_announcements a
             JOIN gym_announcement_recipients r ON r.announcement_id = a.id
+            JOIN LATERAL (
+                SELECT n.id FROM notifications n
+                WHERE n.user_id = r.user_id AND n.kind = 'gym_announcement'
+                  AND n.payload->>'announcement_id' = a.id::text
+                  AND n.read_at IS NULL
+                ORDER BY n.created_at DESC LIMIT 1
+            ) inbox ON true
             WHERE a.gym_id = %s AND r.user_id = %s
               AND a.starts_at <= now() AND a.expires_at > now()
             ORDER BY a.starts_at DESC, a.created_at DESC LIMIT 5""",
@@ -4004,6 +4017,7 @@ def client_dashboard(client: dict = Depends(active_client)) -> dict:
             'gym_attendance_streak': _date_streak({r['d'] for r in all_attendance_dates}, row['today']),
             'routine_completion_streak': _routine_streak({r['d'] for r in full_routine_dates}, row['today']),
             'gym_announcements': [{**notice, 'id': str(notice['id']),
+                'notification_id': str(notice['notification_id']),
                 'starts_at': notice['starts_at'].isoformat(),
                 'expires_at': notice['expires_at'].isoformat()}
                 for notice in gym_announcements],

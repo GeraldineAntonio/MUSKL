@@ -73,6 +73,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   bool _checkingAppUpdate = false;
   bool _showingAppUpdate = false;
   bool _promptingEntryPermissions = false;
+  bool _promptingOptionalNotifications = false;
   bool _syncingGrantedPushPermission = false;
   bool _entryPermissionsSatisfied = false;
   int? _promptedUpdateBuild;
@@ -113,6 +114,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
         _checkingAppUpdate ||
         _showingAppUpdate ||
         _promptingEntryPermissions ||
+        _promptingOptionalNotifications ||
         !_entryPermissionsSatisfied) {
       return;
     }
@@ -163,41 +165,33 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     try {
       const permissions = MethodChannel('mx.muskl.muskl/permissions');
       while (mounted) {
-        var notificationsAllowed = false;
+        var locationAllowed = false;
         var cameraAllowed = false;
-        try {
-          notificationsAllowed =
-              await pushNotificationService.hasNotificationPermission();
-          notificationsAllowed = notificationsAllowed &&
-              (await permissions
-                      .invokeMethod<bool>('areNotificationsEnabled') ??
-                  false);
-        } catch (_) {}
         try {
           cameraAllowed = await permissions
                   .invokeMethod<bool>('isCameraPermissionGranted') ??
               false;
         } catch (_) {}
-        if (notificationsAllowed && cameraAllowed) {
+        try {
+          locationAllowed = await permissions
+                  .invokeMethod<bool>('isLocationPermissionGranted') ??
+              false;
+        } catch (_) {}
+        if (locationAllowed && cameraAllowed) {
           _entryPermissionsSatisfied = true;
-          final wasPermissionGranted = await appPreferencesStorage.read(
-              key: 'app_notifications_permission_granted');
           await appPreferencesStorage.write(
-              key: 'app_notifications_permission_granted', value: 'true');
+              key: 'app_location_permission_granted', value: 'true');
           await appPreferencesStorage.write(
               key: 'app_camera_permission_granted', value: 'true');
-          if (wasPermissionGranted != 'true') {
-            await appPreferencesStorage.write(
-                key: 'app_push_registration_pending', value: 'true');
-          }
           if (authController.session != null) {
             unawaited(_registerEntryPermissionOnLogin());
           }
+          await _requestOptionalNotificationsOnce();
           return;
         }
 
         final missing = [
-          if (!notificationsAllowed) 'notificaciones',
+          if (!locationAllowed) 'ubicación',
           if (!cameraAllowed) 'cámara',
         ].join(' y ');
         final context = appNavigatorKey.currentContext;
@@ -211,9 +205,12 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
           builder: (dialogContext) => AlertDialog(
             title: const Text('Activa los permisos'),
             content: Text(
-              'Para usar MUSKL, activa los permisos de $missing. Pulsa “Activar permisos” o habilítalos en los ajustes del teléfono.',
+              'Para continuar, activa los permisos de $missing. La cámara sirve para tomar fotos; para elegir una imagen se usa el selector del teléfono. Las notificaciones son opcionales.',
             ),
             scrollable: true,
+            actionsOverflowDirection: VerticalDirection.down,
+            actionsOverflowAlignment: OverflowBarAlignment.end,
+            actionsOverflowButtonSpacing: 4,
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext, 'settings'),
@@ -231,9 +228,9 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
           return;
         }
         if (action != 'retry') continue;
-        if (!notificationsAllowed) {
+        if (!locationAllowed) {
           try {
-            await pushNotificationService.requestNotificationPermission();
+            await permissions.invokeMethod<bool>('requestLocationPermission');
           } catch (_) {}
         }
         if (!cameraAllowed) {
@@ -268,6 +265,62 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       // Retry at the next session update if the network is temporarily down.
     } finally {
       _syncingGrantedPushPermission = false;
+    }
+  }
+
+  Future<void> _requestOptionalNotificationsOnce() async {
+    const promptKey = 'app_optional_notifications_prompted_v1';
+    if (_promptingOptionalNotifications ||
+        !pushNotificationService.hasFirebaseConfiguration) {
+      return;
+    }
+    _promptingOptionalNotifications = true;
+    try {
+      if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
+      const permissions = MethodChannel('mx.muskl.muskl/permissions');
+      final isFreshInstall =
+          await permissions.invokeMethod<bool>('isFreshInstall') ?? false;
+      if (!isFreshInstall) return;
+      final context = appNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      final allow = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Notificaciones opcionales'),
+          content: const Text(
+              '¿Quieres recibir avisos del gimnasio y recordatorios? Puedes seguir usando MUSKL si prefieres no activarlas.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Ahora no'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Activar'),
+            ),
+          ],
+        ),
+      );
+      await appPreferencesStorage.write(key: promptKey, value: 'true');
+      if (allow != true) return;
+      final allowed =
+          await pushNotificationService.requestNotificationPermission();
+      await appPreferencesStorage.write(
+        key: 'app_notifications_permission_granted',
+        value: allowed ? 'true' : 'false',
+      );
+      if (!allowed) return;
+      await appPreferencesStorage.write(
+        key: 'app_push_registration_pending',
+        value: 'true',
+      );
+      if (authController.session != null) {
+        unawaited(_registerEntryPermissionOnLogin());
+      }
+    } catch (_) {
+      // Notifications are optional and cannot block MUSKL.
+    } finally {
+      _promptingOptionalNotifications = false;
     }
   }
 

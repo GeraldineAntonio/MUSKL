@@ -11,7 +11,6 @@ import android.provider.Settings
 import android.Manifest
 import androidx.core.content.FileProvider
 import androidx.core.app.ActivityCompat
-import androidx.core.app.NotificationManagerCompat
 import java.io.File
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
@@ -20,7 +19,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val notificationChannelId = "muskl_notifications"
     private val cameraPermissionRequestCode = 7412
-    private var pendingCameraPermissionResult: MethodChannel.Result? = null
+    private val locationPermissionRequestCode = 7413
+    private var pendingPermissionResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,23 +44,18 @@ class MainActivity : FlutterActivity() {
             "mx.muskl.muskl/permissions",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
-                "areNotificationsEnabled" -> {
-                    val notificationsEnabled =
-                        NotificationManagerCompat.from(this).areNotificationsEnabled()
-                    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        getSystemService(NotificationManager::class.java)
-                            .getNotificationChannel(notificationChannelId)
-                    } else {
-                        null
-                    }
-                    result.success(
-                        notificationsEnabled &&
-                            (channel == null ||
-                                channel.importance != NotificationManager.IMPORTANCE_NONE),
-                    )
+                "isFreshInstall" -> {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    result.success(info.firstInstallTime == info.lastUpdateTime)
                 }
                 "isCameraPermissionGranted" -> result.success(
                     checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED,
+                )
+                "isLocationPermissionGranted" -> result.success(
+                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                        PackageManager.PERMISSION_GRANTED ||
+                        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
                         PackageManager.PERMISSION_GRANTED,
                 )
                 "requestCameraPermission" -> {
@@ -68,18 +63,43 @@ class MainActivity : FlutterActivity() {
                         PackageManager.PERMISSION_GRANTED
                     ) {
                         result.success(true)
-                    } else if (pendingCameraPermissionResult != null) {
+                    } else if (pendingPermissionResult != null) {
                         result.error(
                             "PERMISSION_IN_PROGRESS",
                             "La solicitud ya está abierta.",
                             null,
                         )
                     } else {
-                        pendingCameraPermissionResult = result
+                        pendingPermissionResult = result
                         ActivityCompat.requestPermissions(
                             this,
                             arrayOf(Manifest.permission.CAMERA),
                             cameraPermissionRequestCode,
+                        )
+                    }
+                }
+                "requestLocationPermission" -> {
+                    if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                            PackageManager.PERMISSION_GRANTED ||
+                        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                            PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                    } else if (pendingPermissionResult != null) {
+                        result.error(
+                            "PERMISSION_IN_PROGRESS",
+                            "La solicitud ya está abierta.",
+                            null,
+                        )
+                    } else {
+                        pendingPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ),
+                            locationPermissionRequestCode,
                         )
                     }
                 }
@@ -193,9 +213,11 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != cameraPermissionRequestCode) return
-        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        pendingCameraPermissionResult?.success(granted)
-        pendingCameraPermissionResult = null
+        if (requestCode != cameraPermissionRequestCode &&
+            requestCode != locationPermissionRequestCode
+        ) return
+        val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+        pendingPermissionResult?.success(granted)
+        pendingPermissionResult = null
     }
 }

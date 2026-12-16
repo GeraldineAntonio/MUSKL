@@ -45,6 +45,10 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   Widget build(BuildContext context) => AlertDialog(
         icon: const Icon(Icons.system_update_alt, color: AppColors.red),
         title: const Text('Nueva actualización'),
+        scrollable: true,
+        actionsOverflowDirection: VerticalDirection.down,
+        actionsOverflowAlignment: OverflowBarAlignment.end,
+        actionsOverflowButtonSpacing: 4,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

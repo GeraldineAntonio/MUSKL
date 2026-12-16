@@ -26,6 +26,26 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      - name: Configure Google Sign-In for iOS
+        env:
+          MUSKL_GOOGLE_IOS_CLIENT_ID: ${{ vars.MUSKL_GOOGLE_IOS_CLIENT_ID }}
+        run: |
+          if [[ -z "$MUSKL_GOOGLE_IOS_CLIENT_ID" ]]; then
+            echo "::warning::Missing MUSKL_GOOGLE_IOS_CLIENT_ID repository variable; Google Sign-In will be unavailable in this iOS build."
+            exit 0
+          fi
+          suffix=".apps.googleusercontent.com"
+          if [[ "$MUSKL_GOOGLE_IOS_CLIENT_ID" != *"$suffix" ]]; then
+            echo "::error::MUSKL_GOOGLE_IOS_CLIENT_ID must be a Google OAuth iOS client ID ending in $suffix."
+            exit 1
+          fi
+          client_prefix="${MUSKL_GOOGLE_IOS_CLIENT_ID%$suffix}"
+          reversed_client_id="com.googleusercontent.apps.${client_prefix}"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string $reversed_client_id" ios/Runner/Info.plist
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Build unsigned iOS app
         env:
@@ -34,6 +54,7 @@ jobs:
           FIREBASE_IOS_BUNDLE_ID: ${{ vars.FIREBASE_IOS_BUNDLE_ID }}
           FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          MUSKL_GOOGLE_IOS_CLIENT_ID: ${{ vars.MUSKL_GOOGLE_IOS_CLIENT_ID }}
         run: >-
           flutter build ios --release --no-codesign
           --dart-define=MUSKL_API_URL=https://muskl-api.onrender.com
@@ -42,6 +63,7 @@ jobs:
           --dart-define=FIREBASE_IOS_BUNDLE_ID="$FIREBASE_IOS_BUNDLE_ID"
           --dart-define=FIREBASE_MESSAGING_SENDER_ID="$FIREBASE_MESSAGING_SENDER_ID"
           --dart-define=FIREBASE_PROJECT_ID="$FIREBASE_PROJECT_ID"
+          --dart-define=MUSKL_GOOGLE_IOS_CLIENT_ID="$MUSKL_GOOGLE_IOS_CLIENT_ID"
       - name: Package unsigned IPA for manual signing
         run: |
           mkdir -p build/ios/ipa/Payload

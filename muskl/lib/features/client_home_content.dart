@@ -450,7 +450,8 @@ class _RoutineHero extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
       child: Container(
-        height: 154,
+        // Reserve more room for the text when the user increases its size.
+        height: MediaQuery.textScalerOf(context).scale(1) > 1.2 ? 176 : 154,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           color: AppColors.surface,

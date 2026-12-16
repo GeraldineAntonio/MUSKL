@@ -158,7 +158,8 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   Future<void> _requestEntryPermissionsOnce() async {
     if (_promptingEntryPermissions ||
         kIsWeb ||
-        defaultTargetPlatform != TargetPlatform.android) {
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
       return;
     }
     _promptingEntryPermissions = true;

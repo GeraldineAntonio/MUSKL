@@ -872,7 +872,7 @@ class PrivacyNoticeScreen extends StatelessWidget {
             ),
             _section(
               'Permisos del teléfono',
-              'Las notificaciones se solicitan al activarlas. La cámara se solicita cuando eliges tomar una foto de perfil; la galería se abre mediante el selector del sistema. MUSKL no usa tu ubicación actualmente, por eso no la solicita.',
+              'Al abrir MUSKL se solicitan ubicación y cámara para continuar. Actualmente MUSKL no registra ni almacena tu ubicación. La cámara se usa si eliges tomar una foto de perfil y la galería se abre con el selector del teléfono. Las notificaciones son opcionales.',
             ),
             _section(
               'Almacenamiento y control',

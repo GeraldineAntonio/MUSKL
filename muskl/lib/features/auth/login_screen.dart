@@ -26,6 +26,8 @@ class _LoginScreenState extends State<LoginScreen> {
     defaultValue:
         '355323290179-5t96b3a4efp9lqju4dvt4hk3vu11m1m4.apps.googleusercontent.com',
   );
+  static const _googleIosClientId =
+      String.fromEnvironment('MUSKL_GOOGLE_IOS_CLIENT_ID');
   static const _appleServiceId =
       String.fromEnvironment('MUSKL_APPLE_SERVICE_ID');
   static const _appleRedirectUri =
@@ -108,6 +110,12 @@ class _LoginScreenState extends State<LoginScreen> {
           'Falta configurar el acceso de Google para esta versión de MUSKL.');
       return;
     }
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        _googleIosClientId.isEmpty) {
+      setState(() => _error =
+          'Falta configurar el cliente OAuth de iOS para MUSKL. El acceso con correo sigue disponible.');
+      return;
+    }
     setState(() {
       _loading = true;
       _loadingProvider = 'google';
@@ -119,7 +127,12 @@ class _LoginScreenState extends State<LoginScreen> {
     var googleName = '';
     try {
       final google = GoogleSignIn.instance;
-      await GoogleAuth.initialize(_googleServerClientId);
+      await GoogleAuth.initialize(
+        _googleServerClientId,
+        clientId: defaultTargetPlatform == TargetPlatform.iOS
+            ? _googleIosClientId
+            : null,
+      );
       final account = await recoverGoogleAuthentication(
         authenticate: () => google.authenticate(),
         clearSession: () => google.signOut(),

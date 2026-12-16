@@ -137,7 +137,8 @@ class _BirthdayCelebrationLayerState extends State<BirthdayCelebrationLayer>
                                         child: Text(
                                           _activeGreeting!,
                                           textAlign: TextAlign.center,
-                                          style: const TextStyle(
+                                          style: TextStyle(
+                                            color: AppColors.textAccent,
                                             fontSize: 16,
                                             fontWeight: FontWeight.w800,
                                           ),

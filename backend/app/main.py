@@ -5363,8 +5363,8 @@ def publish_app_update(payload: AppUpdatePublishRequest, request: Request) -> di
                 messaging.send(messaging.Message(
                     token=row['token'],
                     notification=messaging.Notification(
-                        title='Actualización de MUSKL disponible',
-                        body=f'La versión {payload.version} está lista. Abre MUSKL para actualizar.'),
+                        title='Nueva actualización',
+                        body=f'La versión {payload.version} está lista. Toca para instalarla.'),
                     data={
                         'type': 'app_update',
                         'version': payload.version,

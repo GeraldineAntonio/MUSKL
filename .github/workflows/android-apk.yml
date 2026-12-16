@@ -160,8 +160,12 @@ jobs:
           sent = result.get('devices_notified', 0)
           targeted = result.get('devices_targeted', sent)
           print(f'Teléfonos seleccionados: {targeted}; avisos enviados: {sent}.')
+          if not targeted:
+              print('::error::No hay teléfonos Android registrados y habilitados para recibir avisos de actualización. Revisa permiso push, preferencias y token en la base de datos.')
+              raise SystemExit(1)
           if not sent:
-              print('::warning::No hay teléfonos Android habilitados para avisos de actualización; confirma permiso push, preferencia activada y token registrado.')
+              print('::error::Firebase no entregó el aviso a ningún teléfono seleccionado; revisa la configuración y los registros de FCM en Render.')
+              raise SystemExit(1)
           elif sent < targeted:
               print('::warning::Algunos teléfonos no recibieron el aviso; revisa los registros FCM del servicio.')
           PY

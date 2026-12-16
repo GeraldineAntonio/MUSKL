@@ -218,6 +218,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
         }
         await _requestOptionalNotificationsOnce();
       } else if (mounted) {
+        await _requestOptionalNotificationsOnce();
         rootScaffoldMessengerKey.currentState?.showSnackBar(
           SnackBar(
             content: const Text(
@@ -279,13 +280,9 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     _promptingOptionalNotifications = true;
     try {
       if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
-      const permissions = MethodChannel('mx.muskl.muskl/permissions');
-      final isFreshInstall =
-          await permissions.invokeMethod<bool>('isFreshInstall') ?? false;
-      if (!isFreshInstall) return;
-      await appPreferencesStorage.write(key: promptKey, value: 'true');
       final allowed =
           await pushNotificationService.requestNotificationPermission();
+      await appPreferencesStorage.write(key: promptKey, value: 'true');
       await appPreferencesStorage.write(
         key: 'app_notifications_permission_granted',
         value: allowed ? 'true' : 'false',

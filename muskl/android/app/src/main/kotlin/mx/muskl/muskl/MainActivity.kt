@@ -4,8 +4,13 @@ import android.app.NotificationChannel
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.Manifest
+import androidx.core.content.FileProvider
+import java.io.File
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
@@ -65,6 +70,60 @@ class MainActivity : FlutterActivity() {
             getSystemService(NotificationManager::class.java)
                 .notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
             result.success(true)
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "mx.muskl.muskl/app_updates",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInstalledVersion" -> {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    val buildNumber = if (Build.VERSION.SDK_INT >= 28) {
+                        info.longVersionCode
+                    } else {
+                        @Suppress("DEPRECATION")
+                        info.versionCode.toLong()
+                    }
+                    result.success(mapOf(
+                        "version" to info.versionName,
+                        "buildNumber" to buildNumber.toString(),
+                    ))
+                }
+                "getCacheDirectory" -> result.success(cacheDir.absolutePath)
+                "canInstallPackages" -> result.success(
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                        packageManager.canRequestPackageInstalls(),
+                )
+                "requestInstallPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startActivity(Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName"),
+                        ))
+                    }
+                    result.success(null)
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null || !File(path).isFile) {
+                        result.error("APK_NOT_FOUND", "No se encontró la APK descargada.", null)
+                    } else {
+                        val apkUri = FileProvider.getUriForFile(
+                            this,
+                            "$packageName.fileprovider",
+                            File(path),
+                        )
+                        val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                            data = apkUri
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(installIntent)
+                        result.success(null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
         }
     }
 }

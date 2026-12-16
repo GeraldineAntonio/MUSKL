@@ -50,12 +50,13 @@ jobs:
           test -n "$KEYSTORE" || { echo 'Android signing secrets are required'; exit 1; }
           printf '%s' "$KEYSTORE" | base64 --decode > android/app/muskl-release.jks
           printf 'storeFile=muskl-release.jks\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=%s\n' "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
-      - name: Validate Firebase push configuration
+      - name: Validate Firebase and app-update configuration
         env:
           FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
           FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          APP_UPDATE_WEBHOOK_SECRET: ${{ secrets.APP_UPDATE_WEBHOOK_SECRET }}
         run: |
           for variable in FIREBASE_API_KEY FIREBASE_APP_ID FIREBASE_MESSAGING_SENDER_ID FIREBASE_PROJECT_ID; do
             if [ -z "${!variable}" ]; then
@@ -63,6 +64,10 @@ jobs:
               exit 1
             fi
           done
+          if [ -z "$APP_UPDATE_WEBHOOK_SECRET" ]; then
+            echo 'Required GitHub Actions secret is missing: APP_UPDATE_WEBHOOK_SECRET'
+            exit 1
+          fi
       - name: Build installable APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}
@@ -84,11 +89,65 @@ jobs:
           path: muskl/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Prepare app update metadata
+        id: release_metadata
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+
+          pubspec = pathlib.Path('pubspec.yaml').read_text()
+          version = re.search(r'^version:\s*([^+\s]+)', pubspec, re.MULTILINE).group(1)
+          run_number = int(os.environ['BUILD_NUMBER'])
+          build_number = run_number + 3
+          tag = f'android-build-{run_number}'
+          pathlib.Path('build/muskl-update.json').write_text(json.dumps({
+              'version': version,
+              'build_number': build_number,
+              'tag': tag,
+          }))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'version={version}\n')
+              output.write(f'build_number={build_number}\n')
+              output.write(f'tag={tag}\n')
+          PY
       - name: Publish latest Android APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-build-${{ github.run_number }}
           name: MUSKL Android build ${{ github.run_number }}
-          body: APK firmado generado automáticamente desde main.
-          files: muskl/build/app/outputs/flutter-apk/app-release.apk
+          body: >-
+            APK firmado generado automáticamente desde main.
+            Versión ${{ steps.release_metadata.outputs.version }} · compilación ${{ steps.release_metadata.outputs.build_number }}.
+          files: |
+            muskl/build/app/outputs/flutter-apk/app-release.apk
+            muskl/build/muskl-update.json
           make_latest: true
+      - name: Notify Android devices through Firebase
+        env:
+          APP_UPDATE_WEBHOOK_SECRET: ${{ secrets.APP_UPDATE_WEBHOOK_SECRET }}
+          RELEASE_TAG: ${{ steps.release_metadata.outputs.tag }}
+          APP_VERSION: ${{ steps.release_metadata.outputs.version }}
+          APP_BUILD_NUMBER: ${{ steps.release_metadata.outputs.build_number }}
+          APK_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.release_metadata.outputs.tag }}/app-release.apk
+        run: |
+          python3 - <<'PY' > /tmp/muskl-app-update.json
+          import json
+          import os
+          print(json.dumps({
+              'tag': os.environ['RELEASE_TAG'],
+              'version': os.environ['APP_VERSION'],
+              'build_number': int(os.environ['APP_BUILD_NUMBER']),
+              'apk_url': os.environ['APK_URL'],
+          }))
+          PY
+          curl --fail --silent --show-error --retry 15 --retry-all-errors \
+            --retry-delay 10 --max-time 300 \
+            -X POST https://muskl-api.onrender.com/api/v1/app-updates/publish \
+            -H "Authorization: Bearer $APP_UPDATE_WEBHOOK_SECRET" \
+            -H 'Content-Type: application/json' \
+            --data-binary @/tmp/muskl-app-update.json

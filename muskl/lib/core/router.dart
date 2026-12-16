@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/auth/auth_controller.dart';
@@ -27,6 +28,8 @@ const _publicPaths = {
   '/pending',
 };
 
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
 bool _isPublicPath(String path) =>
     _publicPaths.contains(path) ||
     path.startsWith('/register/') ||
@@ -49,6 +52,7 @@ String destinationFor(Session s) => switch (s.status) {
 
 GoRouter buildRouter(AuthController auth) {
   return GoRouter(
+    navigatorKey: appNavigatorKey,
     initialLocation: '/splash',
     refreshListenable: auth,
     redirect: (context, state) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -10,6 +11,8 @@ import 'core/widgets/birthday_celebration_layer.dart';
 import 'features/auth/auth_controller.dart';
 import 'features/auth/api_auth_repository.dart';
 import 'features/auth/auth_models.dart';
+import 'features/app_update_dialog.dart';
+import 'features/app_update_service.dart';
 import 'features/notifications/push_notification_service.dart';
 
 /// Permite cambiar el backend al compilar mediante MUSKL_API_URL.
@@ -42,14 +45,20 @@ class MusklApp extends StatefulWidget {
   State<MusklApp> createState() => _MusklAppState();
 }
 
-class _MusklAppState extends State<MusklApp> {
+class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   final _router = buildRouter(authController);
+  final _appUpdateService = AppUpdateService();
   StreamSubscription<(String, String)>? _pushSubscription;
+  StreamSubscription<void>? _appUpdateSubscription;
   String? _birthdayCheckKey;
+  bool _checkingAppUpdate = false;
+  bool _showingAppUpdate = false;
+  int? _promptedUpdateBuild;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _connectSessionUpdates();
     authController.addListener(_onSessionChanged);
     unawaited(_restorePreferences());
@@ -58,6 +67,51 @@ class _MusklAppState extends State<MusklApp> {
         SnackBar(content: Text('${notification.$1}\n${notification.$2}')),
       ),
     );
+    _appUpdateSubscription = pushNotificationService.appUpdateEvents.listen(
+      (_) => unawaited(_checkForAppUpdate()),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForAppUpdate());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkForAppUpdate());
+    }
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        _checkingAppUpdate ||
+        _showingAppUpdate) {
+      return;
+    }
+    _checkingAppUpdate = true;
+    try {
+      final release = await _appUpdateService.latestUpdate();
+      if (!mounted ||
+          release == null ||
+          _promptedUpdateBuild == release.buildNumber) {
+        return;
+      }
+      final context = appNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      _promptedUpdateBuild = release.buildNumber;
+      _showingAppUpdate = true;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AppUpdateDialog(release: release),
+      );
+    } catch (_) {
+      // Checking for a release must not block opening or using MUSKL.
+    } finally {
+      _checkingAppUpdate = false;
+      _showingAppUpdate = false;
+    }
   }
 
   void _onSessionChanged() {
@@ -156,8 +210,10 @@ class _MusklAppState extends State<MusklApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     authController.removeListener(_onSessionChanged);
     _pushSubscription?.cancel();
+    _appUpdateSubscription?.cancel();
     super.dispose();
   }
 

@@ -294,6 +294,21 @@ class PushTokenPayload(BaseModel):
     platform: Literal['android', 'ios']
 
 
+class AppUpdatePublishRequest(BaseModel):
+    version: str = Field(min_length=1, max_length=30)
+    build_number: int = Field(ge=1)
+    tag: str = Field(pattern=r'^android-build-[0-9]+$')
+    apk_url: str = Field(min_length=1, max_length=1000)
+
+    @field_validator('apk_url')
+    @classmethod
+    def validate_apk_url(cls, value: str) -> str:
+        prefix = 'https://github.com/GeraldineAntonio/MUSKL/releases/download/'
+        if not value.startswith(prefix) or not value.endswith('/app-release.apk'):
+            raise ValueError('La URL de actualización debe apuntar a una release APK de MUSKL.')
+        return value
+
+
 class PushReminderPreference(BaseModel):
     enabled: bool
 
@@ -5244,6 +5259,69 @@ def send_push_test(user: dict = Depends(current_user)) -> dict:
         raise _problem(409, 'PUSH_DEVICE_TOKEN_EXPIRED',
                        'El registro de este teléfono venció. Desactiva y vuelve a activar las notificaciones.')
     return {'sent': sent}
+
+
+@app.post('/api/v1/app-updates/publish')
+def publish_app_update(payload: AppUpdatePublishRequest, request: Request) -> dict:
+    """Notify opted-in Android phones after a signed GitHub release is published."""
+    webhook_secret = os.getenv('APP_UPDATE_WEBHOOK_SECRET', '')
+    supplied = request.headers.get('authorization', '')
+    if not webhook_secret:
+        raise _problem(503, 'APP_UPDATE_WEBHOOK_NOT_CONFIGURED',
+                       'El aviso automático de actualizaciones no está configurado.')
+    if not hmac.compare_digest(supplied, f'Bearer {webhook_secret}'):
+        raise _problem(401, 'INVALID_WEBHOOK_SECRET',
+                       'No se autorizó el aviso de actualización.')
+    if f'/{payload.tag}/' not in payload.apk_url:
+        raise _problem(422, 'INVALID_RELEASE_URL',
+                       'La APK no coincide con el tag de la release.')
+
+    app_instance = _firebase_admin_app()
+    if app_instance is None:
+        raise _problem(503, 'PUSH_SERVER_NOT_CONFIGURED',
+                       'Firebase Cloud Messaging no está configurado en el servidor.')
+    from firebase_admin import messaging
+
+    with pool.connection() as conn:
+        tokens = conn.execute("""SELECT DISTINCT pt.token
+            FROM user_push_tokens pt JOIN users u ON u.id = pt.user_id
+            WHERE pt.platform = 'android'
+              AND u.status IN ('active', 'active_no_onboarding')
+              AND u.push_notifications_enabled = true""").fetchall()
+        delivered = 0
+        invalid_tokens = []
+        for row in tokens:
+            try:
+                messaging.send(messaging.Message(
+                    token=row['token'],
+                    notification=messaging.Notification(
+                        title='Actualización de MUSKL disponible',
+                        body=f'La versión {payload.version} está lista. Abre MUSKL para actualizar.'),
+                    data={
+                        'type': 'app_update',
+                        'version': payload.version,
+                        'build_number': str(payload.build_number),
+                        'tag': payload.tag,
+                        'apk_url': payload.apk_url,
+                    },
+                    android=messaging.AndroidConfig(
+                        priority='high',
+                        notification=messaging.AndroidNotification(
+                            channel_id='muskl_notifications'))),
+                    app=app_instance)
+                delivered += 1
+            except Exception as error:
+                error_code = getattr(error, 'code', '')
+                if error_code in ('messaging/registration-token-not-registered',
+                                  'messaging/invalid-registration-token'):
+                    invalid_tokens.append(row['token'])
+                log.warning('FCM app update delivery failed (%s)',
+                            error_code or type(error).__name__)
+        if invalid_tokens:
+            conn.execute('DELETE FROM user_push_tokens WHERE token = ANY(%s)',
+                         (invalid_tokens,))
+    return {'version': payload.version, 'build_number': payload.build_number,
+            'devices_notified': delivered}
 
 
 @app.patch('/api/v1/client/push-reminders')

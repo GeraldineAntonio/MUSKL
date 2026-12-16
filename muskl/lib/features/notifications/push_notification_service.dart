@@ -20,11 +20,14 @@ class PushNotificationService {
   Future<bool>? _initializing;
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _messageSubscription;
+  StreamSubscription<RemoteMessage>? _openedMessageSubscription;
   final _foregroundNotifications =
       StreamController<(String, String)>.broadcast();
+  final _appUpdateEvents = StreamController<void>.broadcast();
 
   Stream<(String, String)> get foregroundNotifications =>
       _foregroundNotifications.stream;
+  Stream<void> get appUpdateEvents => _appUpdateEvents.stream;
 
   static const _apiKey = String.fromEnvironment('FIREBASE_API_KEY');
   static const _appId = String.fromEnvironment('FIREBASE_APP_ID');
@@ -89,9 +92,14 @@ class PushNotificationService {
         (token) => unawaited(_refreshToken(token)),
       );
       _messageSubscription ??= FirebaseMessaging.onMessage.listen((message) {
+        final isAppUpdate = message.data['type'] == 'app_update';
+        if (isAppUpdate) {
+          _appUpdateEvents.add(null);
+        }
         final notification = message.notification;
         if (notification == null) return;
-        if (!_isIOS &&
+        if (!isAppUpdate &&
+            !_isIOS &&
             !kIsWeb &&
             defaultTargetPlatform == TargetPlatform.android) {
           unawaited(_showAndroidForegroundNotification(
@@ -99,11 +107,24 @@ class PushNotificationService {
             notification.body ?? 'Tienes un aviso nuevo.',
           ));
         }
-        _foregroundNotifications.add((
-          notification.title ?? 'MUSKL',
-          notification.body ?? 'Tienes un recordatorio de entrenamiento.',
-        ));
+        if (!isAppUpdate) {
+          _foregroundNotifications.add((
+            notification.title ?? 'MUSKL',
+            notification.body ?? 'Tienes un recordatorio de entrenamiento.',
+          ));
+        }
       });
+      _openedMessageSubscription ??=
+          FirebaseMessaging.onMessageOpenedApp.listen((message) {
+        if (message.data['type'] == 'app_update') {
+          _appUpdateEvents.add(null);
+        }
+      });
+      final initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
+      if (initialMessage?.data['type'] == 'app_update') {
+        _appUpdateEvents.add(null);
+      }
       return true;
     } catch (_) {
       return false;

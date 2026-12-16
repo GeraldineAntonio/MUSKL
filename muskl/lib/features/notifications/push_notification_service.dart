@@ -158,6 +158,19 @@ class PushNotificationService {
   Future<bool> getPushNotificationsEnabled() =>
       _repository.getPushNotificationsEnabled();
 
+  /// Requests notification permission before sign-in; the token is registered
+  /// with the backend later, once there is an authenticated account.
+  Future<bool> requestNotificationPermission() async {
+    if (!isConfigured || !await _initialize()) return false;
+    final permission = await FirebaseMessaging.instance.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+    return permission.authorizationStatus == AuthorizationStatus.authorized ||
+        permission.authorizationStatus == AuthorizationStatus.provisional;
+  }
+
   Future<void> enableClientReminders() async {
     await _requestPermissionAndRegisterToken();
     await _repository.setClientPushReminders(true);
@@ -181,13 +194,7 @@ class PushNotificationService {
         'Firebase no pudo inicializar las notificaciones. Instala una APK compilada con la configuración Firebase de MUSKL e inténtalo de nuevo.',
       );
     }
-    final permission = await FirebaseMessaging.instance.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
-    if (permission.authorizationStatus != AuthorizationStatus.authorized &&
-        permission.authorizationStatus != AuthorizationStatus.provisional) {
+    if (!await requestNotificationPermission()) {
       throw const AuthException(
         AuthErrorType.server,
         'Permite las notificaciones de MUSKL en los ajustes del teléfono.',

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'core/router.dart';
@@ -71,7 +72,8 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   String? _birthdayCheckKey;
   bool _checkingAppUpdate = false;
   bool _showingAppUpdate = false;
-  bool _promptingNotificationPermission = false;
+  bool _promptingEntryPermissions = false;
+  bool _syncingGrantedPushPermission = false;
   int? _promptedUpdateBuild;
 
   @override
@@ -89,6 +91,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       (_) => unawaited(_checkForAppUpdate()),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_requestEntryPermissionsOnce());
       unawaited(_checkForAppUpdate());
     });
   }
@@ -140,38 +143,28 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       birthdayGreetingNotifier.value = null;
       return;
     }
-    unawaited(_promptForNotificationsOnce());
+    unawaited(_registerEntryPermissionOnLogin());
     unawaited(_checkBirthday(session));
   }
 
-  Future<void> _promptForNotificationsOnce() async {
-    const promptKey = 'notification_permission_prompted_v1';
-    if (_promptingNotificationPermission ||
-        !pushNotificationService.hasFirebaseConfiguration) {
+  Future<void> _requestEntryPermissionsOnce() async {
+    const promptKey = 'app_entry_permissions_prompted_v1';
+    if (_promptingEntryPermissions ||
+        kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
-    _promptingNotificationPermission = true;
+    _promptingEntryPermissions = true;
     try {
       if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
-      var pushAlreadyEnabled = false;
-      try {
-        pushAlreadyEnabled =
-            await pushNotificationService.getPushNotificationsEnabled();
-      } catch (_) {
-        // Even if the API is temporarily unavailable, ask for OS permission.
-      }
-      if (pushAlreadyEnabled) {
-        await appPreferencesStorage.write(key: promptKey, value: 'true');
-        return;
-      }
       final context = appNavigatorKey.currentContext;
       if (context == null || !context.mounted) return;
-      final enabled = await showDialog<bool>(
+      final allow = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Activa las notificaciones'),
+          title: const Text('Permisos para MUSKL'),
           content: const Text(
-              'Recibe avisos del gimnasio, recordatorios y novedades de MUSKL. Puedes cambiar esta opción después en tu perfil.'),
+              'Activa las notificaciones para recibir avisos y recordatorios. También solicitaremos acceso a la cámara para que puedas tomar una foto de perfil. Puedes cambiar los permisos después desde los ajustes del teléfono.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
@@ -179,25 +172,70 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Continuar'),
+              child: const Text('Activar permisos'),
             ),
           ],
         ),
       );
       await appPreferencesStorage.write(key: promptKey, value: 'true');
-      if (enabled != true) return;
+      if (allow != true) return;
+
+      var notificationsAllowed = false;
       try {
-        await pushNotificationService.enablePushNotifications();
-      } catch (error) {
-        rootScaffoldMessengerKey.currentState?.showSnackBar(
-          SnackBar(
-              content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        notificationsAllowed =
+            await pushNotificationService.requestNotificationPermission();
+      } catch (_) {
+        // Camera permission can still be requested if Firebase is unavailable.
+      }
+      await appPreferencesStorage.write(
+        key: 'app_notifications_permission_granted',
+        value: notificationsAllowed ? 'true' : 'false',
+      );
+      if (notificationsAllowed) {
+        await appPreferencesStorage.write(
+          key: 'app_push_registration_pending',
+          value: 'true',
         );
+        final session = authController.session;
+        if (session != null) unawaited(_registerEntryPermissionOnLogin());
+      }
+      try {
+        final cameraAllowed = await const MethodChannel(
+          'mx.muskl.muskl/permissions',
+        ).invokeMethod<bool>('requestCameraPermission');
+        await appPreferencesStorage.write(
+          key: 'app_camera_permission_granted',
+          value: cameraAllowed == true ? 'true' : 'false',
+        );
+      } catch (_) {
+        // Unsupported devices can still use photo selection from their gallery.
       }
     } catch (_) {
-      // Notification permission setup is optional and must not block sign-in.
+      // Permissions are optional and must not block opening MUSKL.
     } finally {
-      _promptingNotificationPermission = false;
+      _promptingEntryPermissions = false;
+    }
+  }
+
+  Future<void> _registerEntryPermissionOnLogin() async {
+    const pendingKey = 'app_push_registration_pending';
+    if (_syncingGrantedPushPermission ||
+        !pushNotificationService.hasFirebaseConfiguration) {
+      return;
+    }
+    _syncingGrantedPushPermission = true;
+    try {
+      final pending = await appPreferencesStorage.read(key: pendingKey);
+      final notificationPermission = await appPreferencesStorage.read(
+        key: 'app_notifications_permission_granted',
+      );
+      if (pending != 'true' || notificationPermission != 'true') return;
+      await pushNotificationService.enablePushNotifications();
+      await appPreferencesStorage.delete(key: pendingKey);
+    } catch (_) {
+      // Retry at the next session update if the network is temporarily down.
+    } finally {
+      _syncingGrantedPushPermission = false;
     }
   }
 

@@ -83,6 +83,27 @@ jobs:
           --dart-define=FIREBASE_APP_ID="$FIREBASE_APP_ID"
           --dart-define=FIREBASE_MESSAGING_SENDER_ID="$FIREBASE_MESSAGING_SENDER_ID"
           --dart-define=FIREBASE_PROJECT_ID="$FIREBASE_PROJECT_ID"
+      - name: Verify compatibility with older Android phones
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          aapt="$(find "$sdk_root/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          if [ -z "$aapt" ]; then
+            echo 'Android aapt was not found; cannot verify APK compatibility.'
+            exit 1
+          fi
+          min_sdk=$("$aapt" dump badging "$apk" | sed -n "s/^sdkVersion:'\\([0-9]*\\)'.*/\\1/p")
+          if ! [[ "$min_sdk" =~ ^[0-9]+$ ]] || [ "$min_sdk" -gt 24 ]; then
+            echo "Expected minimum Android API 24 or lower; got '${min_sdk:-unknown}'."
+            exit 1
+          fi
+          for abi in armeabi-v7a arm64-v8a; do
+            if ! unzip -Z -1 "$apk" | grep -Fxq "lib/$abi/libflutter.so"; then
+              echo "APK is missing Flutter runtime for $abi."
+              exit 1
+            fi
+          done
+          echo "APK supports Android API $min_sdk+ and both ARM architectures."
       - uses: actions/upload-artifact@v4
         with:
           name: MUSKL-Android

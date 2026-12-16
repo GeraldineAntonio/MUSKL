@@ -91,15 +91,18 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       (_) => unawaited(_checkForAppUpdate()),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_requestEntryPermissionsOnce());
-      unawaited(_checkForAppUpdate());
+      unawaited(_requestEntryPermissionsOnce().then((_) {
+        _checkForAppUpdate();
+      }));
     });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_checkForAppUpdate());
+      unawaited(_requestEntryPermissionsOnce().then((_) {
+        _checkForAppUpdate();
+      }));
     }
   }
 
@@ -107,7 +110,8 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     if (kIsWeb ||
         defaultTargetPlatform != TargetPlatform.android ||
         _checkingAppUpdate ||
-        _showingAppUpdate) {
+        _showingAppUpdate ||
+        _promptingEntryPermissions) {
       return;
     }
     _checkingAppUpdate = true;
@@ -156,62 +160,89 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     }
     _promptingEntryPermissions = true;
     try {
+      const permissions = MethodChannel('mx.muskl.muskl/permissions');
       if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
-      final context = appNavigatorKey.currentContext;
-      if (context == null || !context.mounted) return;
-      final allow = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Permisos para MUSKL'),
-          content: const Text(
-              'Activa las notificaciones para recibir avisos y recordatorios. También solicitaremos acceso a la cámara para que puedas tomar una foto de perfil. Puedes cambiar los permisos después desde los ajustes del teléfono.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Ahora no'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Activar permisos'),
-            ),
-          ],
-        ),
-      );
-      await appPreferencesStorage.write(key: promptKey, value: 'true');
-      if (allow != true) return;
+      final isFreshInstall =
+          await permissions.invokeMethod<bool>('isFreshInstall') ?? false;
+      if (!isFreshInstall) {
+        // App updates preserve the user's existing setup and never reopen the
+        // first-install permission flow.
+        await appPreferencesStorage.write(key: promptKey, value: 'true');
+        return;
+      }
+      while (mounted) {
+        final notificationsAllowed =
+            await pushNotificationService.hasNotificationPermission();
+        final cameraAllowed =
+            await permissions.invokeMethod<bool>('isCameraPermissionGranted') ??
+                false;
+        if (notificationsAllowed && cameraAllowed) {
+          final wasPermissionGranted = await appPreferencesStorage.read(
+              key: 'app_notifications_permission_granted');
+          await appPreferencesStorage.write(key: promptKey, value: 'true');
+          await appPreferencesStorage.write(
+              key: 'app_notifications_permission_granted', value: 'true');
+          await appPreferencesStorage.write(
+              key: 'app_camera_permission_granted', value: 'true');
+          if (wasPermissionGranted != 'true') {
+            await appPreferencesStorage.write(
+                key: 'app_push_registration_pending', value: 'true');
+          }
+          if (authController.session != null) {
+            unawaited(_registerEntryPermissionOnLogin());
+          }
+          return;
+        }
 
-      var notificationsAllowed = false;
-      try {
-        notificationsAllowed =
-            await pushNotificationService.requestNotificationPermission();
-      } catch (_) {
-        // Camera permission can still be requested if Firebase is unavailable.
-      }
-      await appPreferencesStorage.write(
-        key: 'app_notifications_permission_granted',
-        value: notificationsAllowed ? 'true' : 'false',
-      );
-      if (notificationsAllowed) {
-        await appPreferencesStorage.write(
-          key: 'app_push_registration_pending',
-          value: 'true',
+        final missing = [
+          if (!notificationsAllowed) 'notificaciones',
+          if (!cameraAllowed) 'cámara',
+        ].join(' y ');
+        final context = appNavigatorKey.currentContext;
+        if (context == null || !context.mounted) return;
+        final action = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: const Text('Activa los permisos'),
+              content: Text(
+                'Para usar MUSKL, activa el permiso de $missing. Puedes volver a intentarlo o abrir los ajustes del teléfono.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, 'settings'),
+                  child: const Text('Abrir ajustes'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, 'retry'),
+                  child: const Text('Activar permisos'),
+                ),
+              ],
+            ),
+          ),
         );
-        final session = authController.session;
-        if (session != null) unawaited(_registerEntryPermissionOnLogin());
-      }
-      try {
-        final cameraAllowed = await const MethodChannel(
-          'mx.muskl.muskl/permissions',
-        ).invokeMethod<bool>('requestCameraPermission');
-        await appPreferencesStorage.write(
-          key: 'app_camera_permission_granted',
-          value: cameraAllowed == true ? 'true' : 'false',
-        );
-      } catch (_) {
-        // Unsupported devices can still use photo selection from their gallery.
+        if (action == 'settings') {
+          await permissions.invokeMethod<void>('openAppSettings');
+          return;
+        }
+        if (action != 'retry') return;
+        if (!notificationsAllowed) {
+          await pushNotificationService.requestNotificationPermission();
+        }
+        if (!cameraAllowed) {
+          final allowed =
+              await permissions.invokeMethod<bool>('requestCameraPermission') ??
+                  false;
+          await appPreferencesStorage.write(
+            key: 'app_camera_permission_granted',
+            value: allowed ? 'true' : 'false',
+          );
+        }
       }
     } catch (_) {
-      // Permissions are optional and must not block opening MUSKL.
+      // A configuration error should not make the application crash-loop.
     } finally {
       _promptingEntryPermissions = false;
     }

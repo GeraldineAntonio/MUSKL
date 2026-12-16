@@ -42,21 +42,43 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             "mx.muskl.muskl/permissions",
         ).setMethodCallHandler { call, result ->
-            if (call.method != "requestCameraPermission") {
-                result.notImplemented()
-            } else if (checkSelfPermission(Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                result.success(true)
-            } else if (pendingCameraPermissionResult != null) {
-                result.error("PERMISSION_IN_PROGRESS", "La solicitud ya está abierta.", null)
-            } else {
-                pendingCameraPermissionResult = result
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.CAMERA),
-                    cameraPermissionRequestCode,
+            when (call.method) {
+                "isFreshInstall" -> {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    result.success(info.firstInstallTime == info.lastUpdateTime)
+                }
+                "isCameraPermissionGranted" -> result.success(
+                    checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED,
                 )
+                "requestCameraPermission" -> {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                    } else if (pendingCameraPermissionResult != null) {
+                        result.error(
+                            "PERMISSION_IN_PROGRESS",
+                            "La solicitud ya está abierta.",
+                            null,
+                        )
+                    } else {
+                        pendingCameraPermissionResult = result
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.CAMERA),
+                            cameraPermissionRequestCode,
+                        )
+                    }
+                }
+                "openAppSettings" -> {
+                    startActivity(Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    ))
+                    result.success(null)
+                }
+                else -> result.notImplemented()
             }
         }
 

@@ -171,6 +171,14 @@ class PushNotificationService {
         permission.authorizationStatus == AuthorizationStatus.provisional;
   }
 
+  Future<bool> hasNotificationPermission() async {
+    if (!isConfigured || !await _initialize()) return false;
+    final permission =
+        await FirebaseMessaging.instance.getNotificationSettings();
+    return permission.authorizationStatus == AuthorizationStatus.authorized ||
+        permission.authorizationStatus == AuthorizationStatus.provisional;
+  }
+
   Future<void> enableClientReminders() async {
     await _requestPermissionAndRegisterToken();
     await _repository.setClientPushReminders(true);

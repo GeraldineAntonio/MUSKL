@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
 import '../core/widgets/muskl_button.dart';
-import '../core/widgets/muskl_card.dart';
 import 'app_update_service.dart';
 
 class AppUpdateDialog extends StatefulWidget {
@@ -45,23 +44,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
         icon: const Icon(Icons.system_update_alt, color: AppColors.red),
-        title: const Text('Actualización disponible'),
+        title: const Text('Nueva actualización'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-                'MUSKL ${widget.release.version} · compilación ${widget.release.buildNumber}'),
-            if (widget.release.releaseNotes.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              MusklCard(
-                child: Text(
-                  widget.release.releaseNotes,
-                  maxLines: 5,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+            const Text('¿Deseas instalarla ahora?'),
             if (_downloading) ...[
               const SizedBox(height: 14),
               LinearProgressIndicator(value: _progress == 0 ? null : _progress),
@@ -73,16 +61,12 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               Text(_error!, style: const TextStyle(color: AppColors.red)),
             ],
             const SizedBox(height: 8),
-            Text(
-              'Android mostrará su confirmación de instalación al terminar la descarga.',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 12),
-            ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: _downloading ? null : () => Navigator.pop(context),
-            child: const Text('Después'),
+            child: const Text('Ahora no'),
           ),
           SizedBox(
             width: 145,

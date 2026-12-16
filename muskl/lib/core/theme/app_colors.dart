@@ -18,6 +18,8 @@ class AppColors {
       isLightMode ? const Color(0xFFF8F8FA) : const Color(0xFF202229);
   static const red = Color(0xFFFF3348);
   static const redLight = Color(0xFFFF5263);
+  static Color get textAccent =>
+      isLightMode ? const Color(0xFF9E1B32) : redLight;
   static Color get accent =>
       isLightMode ? const Color(0xFFB51F35) : const Color(0xFFFFA6B0);
   static Color get white =>

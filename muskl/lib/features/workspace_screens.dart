@@ -246,8 +246,8 @@ class WorkspacePage extends StatelessWidget {
                       children: [
                         if (kicker != null)
                           Text(kicker!,
-                              style: const TextStyle(
-                                  color: AppColors.red,
+                              style: TextStyle(
+                                  color: AppColors.textAccent,
                                   fontSize: 10,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 1.2)),
@@ -950,7 +950,8 @@ Widget _section(String title, {String? action, VoidCallback? onAction}) =>
         if (action != null)
           TextButton(
               onPressed: onAction,
-              child: Text(action, style: const TextStyle(color: AppColors.red)))
+              child:
+                  Text(action, style: TextStyle(color: AppColors.textAccent)))
       ]),
     );
 
@@ -984,6 +985,8 @@ class _CalendarLegend extends StatelessWidget {
 Widget _metric(String value, String label, {Color? color, Color? background}) {
   final foreground = color ?? AppColors.white;
   final fill = background ?? AppColors.surface;
+  final labelColor =
+      fill.computeLuminance() > .42 ? const Color(0xFF191B21) : Colors.white;
   return Expanded(
     child: Container(
         padding: const EdgeInsets.all(16),
@@ -1001,11 +1004,7 @@ Widget _metric(String value, String label, {Color? color, Color? background}) {
           Text(label.toUpperCase(),
               textAlign: TextAlign.center,
               style: TextStyle(
-                  color: fill.computeLuminance() > 0.28
-                      ? AppColors.bgDeep.withValues(alpha: .78)
-                      : AppColors.textMuted,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 11))
+                  color: labelColor, fontWeight: FontWeight.w700, fontSize: 11))
         ])),
   );
 }
@@ -1203,28 +1202,40 @@ Widget _exerciseThumbnail(Map<String, dynamic> exercise,
         width: double.infinity,
         height: height,
         child: (exercise['media_url'] ?? '').toString().isEmpty
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.asset('assets/images/splash.jpg',
-                      fit: BoxFit.cover, cacheWidth: 360),
-                  Container(color: AppColors.bgDeep.withValues(alpha: .48)),
-                  Icon(Icons.fitness_center, color: AppColors.white, size: 30),
-                ],
+            ? Container(
+                color: AppColors.surfaceHigh.withValues(alpha: .4),
+                alignment: Alignment.center,
+                child: Icon(Icons.fitness_center,
+                    color: AppColors.textMuted, size: 30),
               )
             : (exercise['media_mime'] ?? '').toString().startsWith('video/')
                 ? _StaticVideoThumbnail(
                     key: ValueKey(exercise['media_url']),
                     url: exercise['media_url'].toString(),
                   )
-                : Image.network(
-                    exercise['media_url'].toString(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: AppColors.bg,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.fitness_center,
-                          color: AppColors.red, size: 30),
+                : Container(
+                    color: AppColors.surfaceHigh.withValues(alpha: .25),
+                    alignment: Alignment.center,
+                    child: Image.network(
+                      exercise['media_url'].toString(),
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, progress) =>
+                          progress == null
+                              ? child
+                              : Center(
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    value: progress.expectedTotalBytes == null
+                                        ? null
+                                        : progress.cumulativeBytesLoaded /
+                                            progress.expectedTotalBytes!,
+                                  ),
+                                ),
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.broken_image_outlined,
+                        color: AppColors.textMuted,
+                        size: 30,
+                      ),
                     ),
                   ),
       ),
@@ -1342,7 +1353,7 @@ class _ClientDashboardScreenState extends State<ClientDashboardScreen> {
                           const SizedBox(height: 8),
                           Text(message,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(color: AppColors.red)),
+                              style: TextStyle(color: AppColors.textAccent)),
                           const SizedBox(height: 16),
                           OutlinedButton.icon(
                             onPressed: () => setState(() =>
@@ -1830,8 +1841,8 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
                       : assigned
                           ? 'PLAN DE ENTRENAMIENTO'
                           : 'MI ENTRENAMIENTO',
-                  style: const TextStyle(
-                      color: AppColors.red,
+                  style: TextStyle(
+                      color: AppColors.textAccent,
                       fontSize: 9,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 1.3)),
@@ -1981,7 +1992,7 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
               return const Center(child: CircularProgressIndicator());
             if (snapshot.hasError)
               return Text('No se pudo cargar tu rutina: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             final data = snapshot.data ?? {};
             if (data['day_unavailable'] == true) {
               final dayName = _weekDays[_day - 1];
@@ -2171,7 +2182,7 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Stack(children: [
-                                    _exerciseThumbnail(exercise, height: 82),
+                                    _exerciseThumbnail(exercise, height: 100),
                                     Positioned(
                                       right: 5,
                                       top: 5,
@@ -2559,10 +2570,10 @@ class RoutineCompleteScreen extends StatelessWidget {
         const SizedBox(height: 14),
         Text(fullyCompleted ? '¡LO LOGRASTE!' : '¡SESIÓN REGISTRADA!',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
                 fontSize: 27,
                 fontWeight: FontWeight.w900,
-                color: AppColors.red)),
+                color: AppColors.textAccent)),
         _section(date == null || date!.isEmpty
             ? 'Resumen de hoy'
             : 'Resumen · $date'),
@@ -2656,7 +2667,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             return const Center(child: CircularProgressIndicator());
           if (snapshot.hasError)
             return Text('No se pudo cargar la asistencia: ${snapshot.error}',
-                style: const TextStyle(color: AppColors.red));
+                style: TextStyle(color: AppColors.textAccent));
           final data = snapshot.data ?? {};
           final rows = (data['days'] as List? ?? [])
               .map((e) => Map<String, dynamic>.from(e as Map))
@@ -3112,7 +3123,7 @@ class _ClientProfileWorkspaceScreenState
             return const Center(child: CircularProgressIndicator());
           if (snapshot.hasError)
             return Text('No se pudo cargar tu perfil: ${snapshot.error}',
-                style: const TextStyle(color: AppColors.red));
+                style: TextStyle(color: AppColors.textAccent));
           final data = snapshot.data ?? {};
           final photo = data['profile_photo_data'];
           final photoBytes =
@@ -3155,8 +3166,8 @@ class _ClientProfileWorkspaceScreenState
                             Text('SOCIO Nº ${data['member_number'] ?? '—'}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    color: AppColors.red,
+                                style: TextStyle(
+                                    color: AppColors.textAccent,
                                     fontSize: 10,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: .8)),
@@ -3801,7 +3812,7 @@ class _TrainerDashboardScreenState extends State<TrainerDashboardScreen> {
             if (snapshot.hasError)
               return Text(
                   'No se pudieron cargar tus clientes: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             final clients = snapshot.data ?? [];
             final today = DateTime.now();
             final atRisk = clients.where((client) {
@@ -3889,7 +3900,7 @@ class _TrainerClientDetailScreenState extends State<TrainerClientDetailScreen> {
             }
             if (snapshot.hasError) {
               return Text('No se pudo cargar el cliente: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             }
             final client = snapshot.data ?? {};
             final dates = (client['attendance_7d_dates'] as List? ?? [])
@@ -3982,13 +3993,6 @@ Widget _routineVisualCard({
           : normalizedGoal.contains('peso')
               ? Icons.monitor_weight_outlined
               : Icons.fitness_center;
-  final backgroundImage = normalizedGoal.contains('fuerza')
-      ? 'assets/images/goals/fuerza.jpeg'
-      : normalizedGoal.contains('resistencia')
-          ? 'assets/images/goals/resistencia.jpeg'
-          : normalizedGoal.contains('peso')
-              ? 'assets/images/goals/bajar_de_peso.jpeg'
-              : 'assets/images/goals/masa_muscular.jpg';
   return Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: InkWell(
@@ -3998,83 +4002,77 @@ Widget _routineVisualCard({
         height: 112,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AppColors.surfaceRaised, AppColors.surface],
+          ),
           borderRadius: BorderRadius.circular(19),
           border: Border.all(color: AppColors.surfaceHigh),
         ),
-        child: Stack(fit: StackFit.expand, children: [
-          Image.asset(
-            backgroundImage,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Image.asset(
-              'assets/images/splash.jpg',
-              fit: BoxFit.cover,
-            ),
-          ),
-          const DecoratedBox(
+        child: Row(children: [
+          Container(
+            width: 4,
+            margin: const EdgeInsets.symmetric(vertical: 12),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [
-                  Color.fromRGBO(0, 0, 0, .88),
-                  Color.fromRGBO(0, 0, 0, .58),
-                  Color.fromRGBO(0, 0, 0, .25),
-                ],
-              ),
+              color: AppColors.red,
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 9, 9, 9),
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Container(
-                  constraints: const BoxConstraints(maxWidth: 180),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: AppColors.bgDeep.withValues(alpha: .82),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(goalIcon, color: AppColors.red, size: 11),
-                    const SizedBox(width: 4),
-                    Flexible(
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 9, 9, 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(goalIcon, color: AppColors.textAccent, size: 14),
+                    const SizedBox(width: 6),
+                    Expanded(
                       child: Text(goal.toUpperCase(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: AppColors.red,
-                              fontSize: 8,
+                          style: TextStyle(
+                              color: AppColors.textAccent,
+                              fontSize: 9,
                               fontWeight: FontWeight.w900,
                               letterSpacing: .4)),
                     ),
+                    if (action != null) action,
                   ]),
-                ),
-                const Spacer(),
-                if (action != null) action,
-              ]),
-              const SizedBox(height: 8),
-              Text(name.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 20, height: 1, fontWeight: FontWeight.w900)),
-              const Spacer(),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                Text('$days días',
-                    style: TextStyle(
-                        color: AppColors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800)),
-                const SizedBox(width: 10),
-                Text('$clients socios',
-                    style: const TextStyle(
-                        color: AppColors.red,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800)),
-              ]),
-            ]),
+                  const Spacer(),
+                  Text(name.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: AppColors.white,
+                          fontSize: 18,
+                          height: 1,
+                          fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 7),
+                  Row(children: [
+                    Icon(Icons.calendar_month_outlined,
+                        color: AppColors.textMuted, size: 12),
+                    const SizedBox(width: 4),
+                    Text('$days días',
+                        style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 12),
+                    Icon(Icons.people_outline,
+                        color: AppColors.textMuted, size: 12),
+                    const SizedBox(width: 4),
+                    Text('$clients socios',
+                        style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700)),
+                  ]),
+                ],
+              ),
+            ),
           ),
         ]),
       ),
@@ -4095,8 +4093,8 @@ Widget _routineListHeader({
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(count,
-                style: const TextStyle(
-                    color: AppColors.red,
+                style: TextStyle(
+                    color: AppColors.textAccent,
                     fontSize: 9,
                     fontWeight: FontWeight.w900,
                     letterSpacing: 1.4)),
@@ -4263,7 +4261,7 @@ class _TrainerRoutinesScreenState extends State<TrainerRoutinesScreen> {
                   title: 'Mis rutinas',
                   createRoute: '/trainer/routine/new'),
               Text('No se pudieron cargar las rutinas: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red)),
+                  style: TextStyle(color: AppColors.textAccent)),
             ]);
           }
           final routines = snapshot.data ?? [];
@@ -4563,7 +4561,7 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _exerciseThumbnail(exercise, height: 86),
+                                  _exerciseThumbnail(exercise, height: 100),
                                   const SizedBox(height: 8),
                                   Text(exercise['name'].toString(),
                                       maxLines: 2,
@@ -4576,8 +4574,8 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
                                   Text(exercise['muscle_group'].toString(),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          color: AppColors.red,
+                                      style: TextStyle(
+                                          color: AppColors.textAccent,
                                           fontSize: 10,
                                           fontWeight: FontWeight.w700)),
                                   Text(exercise['equipment'].toString(),
@@ -4854,8 +4852,8 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(phaseMode ? 'CREAR / EDITAR FASE' : 'CREAR / EDITAR',
-                  style: const TextStyle(
-                      color: AppColors.red,
+                  style: TextStyle(
+                      color: AppColors.textAccent,
                       fontSize: 9,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 1.5)),
@@ -5020,7 +5018,7 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
           ),
         if (error != null) ...[
           const SizedBox(height: 8),
-          Text(error!, style: const TextStyle(color: AppColors.red)),
+          Text(error!, style: TextStyle(color: AppColors.textAccent)),
         ],
         const SizedBox(height: 8),
         SizedBox(
@@ -5057,14 +5055,16 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
           height: 38,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? AppColors.white : AppColors.surface,
+            color: selected ? AppColors.red : AppColors.surface,
             borderRadius: BorderRadius.circular(11),
             border: Border.all(
-                color: selected ? AppColors.white : AppColors.surfaceHigh),
+                color: selected ? AppColors.red : AppColors.surfaceHigh),
           ),
           child: Text(day,
               style: TextStyle(
-                  color: selected ? AppColors.bgDeep : AppColors.textMuted,
+                  color: selected
+                      ? AppColors.buttonForeground
+                      : AppColors.textMuted,
                   fontSize: 10,
                   fontWeight: FontWeight.w900)),
         ),
@@ -5080,7 +5080,7 @@ class _CreateRoutineScreenState extends State<CreateRoutineScreen> {
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Stack(children: [
-            _exerciseThumbnail(exercise, height: 82),
+            _exerciseThumbnail(exercise, height: 100),
             Positioned(
               top: 3,
               right: 3,
@@ -6102,7 +6102,7 @@ class _RoutineExerciseValuesSheetState
                   ),
                 if (_error != null) ...[
                   const SizedBox(height: 8),
-                  Text(_error!, style: const TextStyle(color: AppColors.red)),
+                  Text(_error!, style: TextStyle(color: AppColors.textAccent)),
                 ],
                 const SizedBox(height: 10),
                 FilledButton(
@@ -6652,7 +6652,8 @@ class _ChangeEmailScreenState extends State<ChangeEmailScreen>
                     ),
                   ),
                   if (_error != null) ...[
-                    Text(_error!, style: const TextStyle(color: AppColors.red)),
+                    Text(_error!,
+                        style: TextStyle(color: AppColors.textAccent)),
                     const SizedBox(height: 12),
                   ],
                   MusklButton(
@@ -6891,7 +6892,8 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen>
                     ),
                   ),
                   if (_error != null) ...[
-                    Text(_error!, style: const TextStyle(color: AppColors.red)),
+                    Text(_error!,
+                        style: TextStyle(color: AppColors.textAccent)),
                     const SizedBox(height: 12),
                   ],
                   MusklButton(
@@ -7017,7 +7019,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             }
             if (snapshot.hasError) {
               return Text('No se pudo cargar el resumen: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             }
             final stats = snapshot.data ?? {};
             final week = (stats['attendance_week'] as List? ?? [])
@@ -7261,7 +7263,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
             if (snapshot.hasError) {
               return Text(
                   'No se pudieron cargar los usuarios: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             }
             final loadedRows = snapshot.data ?? [];
             final rows = filter == 'Vencidos'
@@ -7397,7 +7399,7 @@ class _AdminRoutinesScreenState extends State<AdminRoutinesScreen> {
                   )
                 else if (snapshot.hasError)
                   Text('No se pudieron cargar las rutinas: ${snapshot.error}',
-                      style: const TextStyle(color: AppColors.red))
+                      style: TextStyle(color: AppColors.textAccent))
                 else if (rows.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 20),
@@ -7579,7 +7581,7 @@ class _AdminRoutineDetailScreenState extends State<AdminRoutineDetailScreen> {
           }
           if (snapshot.hasError) {
             return Text('No se pudo cargar la rutina: ${snapshot.error}',
-                style: const TextStyle(color: AppColors.red));
+                style: TextStyle(color: AppColors.textAccent));
           }
           final data = snapshot.data ?? {};
           final phases = (data['phases'] as List? ?? [])
@@ -7664,7 +7666,7 @@ class _AdminRoutineDetailScreenState extends State<AdminRoutineDetailScreen> {
                                                     children: [
                                                       _exerciseThumbnail(
                                                           exercise,
-                                                          height: 82),
+                                                          height: 100),
                                                       const SizedBox(height: 7),
                                                       Text(
                                                           exercise['name']
@@ -9153,9 +9155,9 @@ class _AdminGymSettingsScreenState extends State<AdminGymSettingsScreen> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      const Text('INFORMACIÓN DEL GIMNASIO',
+                      Text('INFORMACIÓN DEL GIMNASIO',
                           style: TextStyle(
-                              color: AppColors.red,
+                              color: AppColors.textAccent,
                               fontWeight: FontWeight.w900)),
                       const SizedBox(height: 8),
                       Text((_gym['name'] ?? 'Gimnasio').toString(),
@@ -9492,9 +9494,9 @@ class _AdminBenefitPassesScreenState extends State<AdminBenefitPassesScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
             children: [
-              const Text('BENEFICIOS PARA SOCIOS',
+              Text('BENEFICIOS PARA SOCIOS',
                   style: TextStyle(
-                      color: AppColors.red,
+                      color: AppColors.textAccent,
                       fontSize: 11,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 1.1)),
@@ -9956,7 +9958,7 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
             if (snapshot.hasError) {
               return Text(
                   'No se pudieron cargar las solicitudes: ${snapshot.error}',
-                  style: const TextStyle(color: AppColors.red));
+                  style: TextStyle(color: AppColors.textAccent));
             }
             final requests = snapshot.data ?? [];
             if (requests.isEmpty)

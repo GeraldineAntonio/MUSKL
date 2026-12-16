@@ -151,13 +151,13 @@ class AppTheme {
     return base.copyWith(
       scaffoldBackgroundColor: AppColors.bg,
       colorScheme: ColorScheme.light(
-        primary: AppColors.red,
+        primary: AppColors.accent,
         onPrimary: AppColors.buttonForeground,
         secondary: AppColors.accent,
         onSecondary: AppColors.buttonForeground,
         surface: AppColors.surface,
         onSurface: AppColors.white,
-        error: AppColors.red,
+        error: AppColors.accent,
       ),
       textTheme: text.copyWith(
         headlineLarge: text.headlineLarge?.copyWith(
@@ -199,7 +199,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radius + 2),
-          borderSide: const BorderSide(color: AppColors.red, width: 1.5),
+          borderSide: BorderSide(color: AppColors.accent, width: 1.5),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(

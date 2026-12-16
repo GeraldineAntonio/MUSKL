@@ -12,6 +12,7 @@ import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/theme/app_colors.dart';
+import '../core/widgets/birthday_celebration_layer.dart';
 import '../core/widgets/muskl_bottom_nav.dart';
 import '../core/widgets/muskl_button.dart';
 import '../core/widgets/muskl_card.dart';
@@ -3189,6 +3190,15 @@ class _ClientProfileWorkspaceScreenState
                     ]),
                   ],
                 )),
+                ValueListenableBuilder<BirthdayGreeting?>(
+                  valueListenable: birthdayGreetingNotifier,
+                  builder: (context, greeting, _) => greeting == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: BirthdayGreetingCard(greeting: greeting),
+                        ),
+                ),
                 if ((data['trainer_name'] ?? '')
                     .toString()
                     .trim()

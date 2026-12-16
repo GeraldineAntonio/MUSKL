@@ -5,7 +5,109 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
 
-/// Birthday greeting that sits above every route without blocking interaction.
+class BirthdayGreeting {
+  const BirthdayGreeting({
+    required this.title,
+    required this.name,
+    required this.message,
+    this.isBirthday = false,
+  });
+
+  final String title;
+  final String name;
+  final String message;
+  final bool isBirthday;
+}
+
+class BirthdayGreetingCard extends StatelessWidget {
+  const BirthdayGreetingCard({super.key, required this.greeting});
+
+  final BirthdayGreeting greeting;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.textAccent.withValues(alpha: .2),
+              AppColors.surface,
+            ],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.textAccent.withValues(alpha: .6)),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.textAccent.withValues(alpha: .10),
+              blurRadius: 18,
+              offset: const Offset(0, 7),
+            ),
+          ],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: AppColors.textAccent.withValues(alpha: .14),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Icon(
+                greeting.isBirthday ? Icons.cake_rounded : Icons.celebration,
+                color: AppColors.textAccent,
+                size: 27,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    greeting.title,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: AppColors.textAccent,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: .2,
+                        ),
+                  ),
+                  if (greeting.name.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      greeting.name,
+                      style:
+                          Theme.of(context).textTheme.headlineSmall?.copyWith(
+                                fontSize: 27,
+                                height: 1.05,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -.6,
+                              ),
+                    ),
+                  ],
+                  if (greeting.message.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      greeting.message,
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// Brief birthday greeting shown when the client enters the app.
 class BirthdayCelebrationLayer extends StatefulWidget {
   const BirthdayCelebrationLayer({
     super.key,
@@ -13,7 +115,7 @@ class BirthdayCelebrationLayer extends StatefulWidget {
     required this.child,
   });
 
-  final ValueListenable<String?> greeting;
+  final ValueListenable<BirthdayGreeting?> greeting;
   final Widget child;
 
   @override
@@ -24,7 +126,7 @@ class BirthdayCelebrationLayer extends StatefulWidget {
 class _BirthdayCelebrationLayerState extends State<BirthdayCelebrationLayer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animation;
-  String? _activeGreeting;
+  BirthdayGreeting? _activeGreeting;
 
   @override
   void initState() {
@@ -53,7 +155,7 @@ class _BirthdayCelebrationLayerState extends State<BirthdayCelebrationLayer>
 
   void _onGreetingChanged() {
     final greeting = widget.greeting.value;
-    if (greeting == null || greeting.isEmpty) {
+    if (greeting == null) {
       _animation.stop();
       if (mounted && _activeGreeting != null) {
         setState(() => _activeGreeting = null);
@@ -109,42 +211,9 @@ class _BirthdayCelebrationLayerState extends State<BirthdayCelebrationLayer>
                                 child: Container(
                                   constraints:
                                       const BoxConstraints(maxWidth: 440),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 18, vertical: 13),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.surface
-                                        .withValues(alpha: .96),
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                        color: AppColors.red
-                                            .withValues(alpha: .7)),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color:
-                                            Colors.black.withValues(alpha: .24),
-                                        blurRadius: 22,
-                                        offset: const Offset(0, 8),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.cake_outlined,
-                                          color: AppColors.red, size: 23),
-                                      const SizedBox(width: 10),
-                                      Flexible(
-                                        child: Text(
-                                          _activeGreeting!,
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            color: AppColors.textAccent,
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                  padding: EdgeInsets.zero,
+                                  child: BirthdayGreetingCard(
+                                    greeting: _activeGreeting!,
                                   ),
                                 ),
                               ),

@@ -27,7 +27,7 @@ final authController = AuthController(apiAuthRepository);
 final rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
 final appTextScaleNotifier = ValueNotifier<double>(1.0);
 final appThemeModeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
-final birthdayGreetingNotifier = ValueNotifier<String?>(null);
+final birthdayGreetingNotifier = ValueNotifier<BirthdayGreeting?>(null);
 const appPreferencesStorage = FlutterSecureStorage();
 void _connectSessionUpdates() {
   apiAuthRepository.onSessionChanged = (session) {
@@ -323,50 +323,35 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       final serverToday =
           DateTime.tryParse(profile['today']?.toString() ?? '') ?? today;
       if (authController.session?.userId != session.userId) return;
-      final serverTodayKey =
-          '${serverToday.year}-${serverToday.month.toString().padLeft(2, '0')}-${serverToday.day.toString().padLeft(2, '0')}';
-      final greetings = <String>[];
-      var anniversaryYears = 0;
-      if (birthDate != null &&
+      final hasBirthday = birthDate != null &&
           birthDate.month == serverToday.month &&
-          birthDate.day == serverToday.day) {
-        final greetingKey = 'birthday_greeting_$userKey';
-        if (await appPreferencesStorage.read(key: greetingKey) !=
-            serverTodayKey) {
-          await appPreferencesStorage.write(
-              key: greetingKey, value: serverTodayKey);
-          greetings.add('cumpleaños');
-        }
-      }
+          birthDate.day == serverToday.day;
+      var anniversaryYears = 0;
       if (membershipStarted != null &&
           membershipStarted.isBefore(serverToday) &&
           membershipStarted.month == serverToday.month &&
           membershipStarted.day == serverToday.day) {
-        final years = serverToday.year - membershipStarted.year;
-        final anniversaryKey = 'gym_anniversary_greeting_$userKey';
-        if (years > 0 &&
-            await appPreferencesStorage.read(key: anniversaryKey) !=
-                serverTodayKey) {
-          await appPreferencesStorage.write(
-              key: anniversaryKey, value: serverTodayKey);
-          anniversaryYears = years;
-          greetings.add('aniversario');
-        }
+        anniversaryYears = serverToday.year - membershipStarted.year;
       }
-      if (greetings.isEmpty) return;
+      if (!hasBirthday && anniversaryYears <= 0) {
+        birthdayGreetingNotifier.value = null;
+        return;
+      }
       final firstName = (profile['first_name'] ?? '').toString().trim();
-      final anniversaryText =
-          'aniversario de $anniversaryYears ${anniversaryYears == 1 ? 'año' : 'años'} en MUSKL';
-      final greetingText = greetings.length == 2
-          ? '¡Feliz cumpleaños y feliz $anniversaryText!'
-          : greetings.single == 'cumpleaños'
-              ? '¡Feliz cumpleaños!'
-              : '¡Feliz $anniversaryText!';
-      birthdayGreetingNotifier.value = firstName.isEmpty
-          ? '$greetingText Que tengas un día increíble.'
-          : greetings.length == 1 && greetings.single == 'cumpleaños'
-              ? '¡Feliz cumpleaños, $firstName! Que tengas un día increíble.'
-              : '$greetingText $firstName. ¡Gracias por entrenar con nosotros!';
+      final lastName = (profile['last_name'] ?? '').toString().trim();
+      final fullName = '$firstName $lastName'.trim();
+      final alsoAnniversary = hasBirthday && anniversaryYears > 0;
+      birthdayGreetingNotifier.value = BirthdayGreeting(
+        title: hasBirthday ? '¡Feliz cumpleaños!' : '¡Feliz aniversario!',
+        name: fullName,
+        message: alsoAnniversary
+            ? 'También celebramos tus $anniversaryYears '
+                '${anniversaryYears == 1 ? 'año' : 'años'} en MUSKL. ¡Gracias por ser parte del gimnasio!'
+            : hasBirthday
+                ? 'Que tengas un día increíble. ¡Disfrútalo mucho!'
+                : 'Gracias por entrenar con nosotros. ¡Celebra este gran logro!',
+        isBirthday: hasBirthday,
+      );
     } catch (_) {
       // Birthday effects are optional and must not interrupt app startup.
       _birthdayCheckKey = null;

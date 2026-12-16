@@ -4337,7 +4337,42 @@ def client_routine(day: int = Query(ge=1, le=7), client: dict = Depends(active_c
         if assignment is None:
             return {'assigned': False, 'exercises': []}
         today = conn.execute("SELECT (now() AT TIME ZONE timezone)::date AS d FROM gyms WHERE id = %s", (client['gym_id'],)).fetchone()['d']
-        if day < today.isoweekday() or not _gym_is_open(assignment['gym_opening_hours'], day):
+        day_is_open = _gym_is_open(assignment['gym_opening_hours'], day)
+        if day < today.isoweekday():
+            selected_date = today - timedelta(days=today.isoweekday() - day)
+            day_status = 'closed' if not day_is_open else 'past'
+            if day_is_open and selected_date < assignment['started_on']:
+                day_status = 'not_assigned'
+            elif day_is_open:
+                has_exercises = conn.execute("""SELECT 1 FROM routine_exercises
+                    WHERE phase_id = %s AND day_number = %s AND active LIMIT 1""",
+                    (assignment['current_phase_id'], day)).fetchone()
+                if has_exercises is None:
+                    day_status = 'rest'
+                else:
+                    completion = conn.execute("""SELECT is_fully_completed
+                        FROM workout_completions
+                        WHERE client_id = %s AND phase_id = %s
+                          AND scheduled_for_date = %s
+                        ORDER BY workout_date DESC LIMIT 1""",
+                        (client['id'], assignment['current_phase_id'],
+                         selected_date)).fetchone()
+                    if completion is not None:
+                        day_status = ('completed' if completion['is_fully_completed']
+                                      else 'session_recorded')
+                    else:
+                        with conn.cursor() as cur:
+                            due_session = _next_due_routine_session(
+                                cur, client['id'], assignment['current_phase_id'],
+                                assignment['started_on'], today)
+                        if due_session is not None and due_session[
+                                'scheduled_for_date'] == selected_date:
+                            day_status = 'rescheduled'
+                        elif due_session is not None and due_session[
+                                'scheduled_for_date'] < selected_date:
+                            day_status = 'queued'
+                        else:
+                            day_status = 'missed'
             return {
                 'assigned': True,
                 'routine_name': assignment['routine_name'],
@@ -4345,7 +4380,21 @@ def client_routine(day: int = Query(ge=1, le=7), client: dict = Depends(active_c
                 'phase_number': assignment['phase_number'],
                 'goal': assignment['goal'],
                 'day_unavailable': True,
-                'day_unavailable_reason': 'past' if day < today.isoweekday() else 'closed',
+                'day_unavailable_reason': 'past',
+                'day_status': day_status,
+                'day_date': selected_date.isoformat(),
+                'exercises': [],
+            }
+        if not day_is_open:
+            return {
+                'assigned': True,
+                'routine_name': assignment['routine_name'],
+                'phase_name': assignment['phase_name'],
+                'phase_number': assignment['phase_number'],
+                'goal': assignment['goal'],
+                'day_unavailable': True,
+                'day_unavailable_reason': 'closed',
+                'day_status': 'closed',
                 'exercises': [],
             }
         display_day = day

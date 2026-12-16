@@ -34,8 +34,26 @@ void _connectSessionUpdates() {
   };
 }
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await _restoreSavedPreferences();
   runApp(const MusklApp());
+}
+
+Future<void> _restoreSavedPreferences() async {
+  try {
+    final values = await Future.wait([
+      appPreferencesStorage.read(key: 'app_text_scale'),
+      appPreferencesStorage.read(key: 'app_theme_mode'),
+    ]);
+    final scale = double.tryParse(values[0] ?? '');
+    if (scale != null && scale >= 0.7 && scale <= 1.1) {
+      appTextScaleNotifier.value = scale == 0.8 ? 0.7 : scale;
+    }
+    if (values[1] == 'light') appThemeModeNotifier.value = ThemeMode.light;
+  } catch (_) {
+    // Preferences are optional; the app starts with its default appearance.
+  }
 }
 
 class MusklApp extends StatefulWidget {
@@ -61,7 +79,6 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _connectSessionUpdates();
     authController.addListener(_onSessionChanged);
-    unawaited(_restorePreferences());
     _pushSubscription = pushNotificationService.foregroundNotifications.listen(
       (notification) => rootScaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(content: Text('${notification.$1}\n${notification.$2}')),
@@ -196,18 +213,6 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _restorePreferences() async {
-    final values = await Future.wait([
-      appPreferencesStorage.read(key: 'app_text_scale'),
-      appPreferencesStorage.read(key: 'app_theme_mode'),
-    ]);
-    final scale = double.tryParse(values[0] ?? '');
-    if (scale != null && scale >= 0.8 && scale <= 1.1) {
-      appTextScaleNotifier.value = scale <= 0.9 ? 0.8 : scale;
-    }
-    if (values[1] == 'light') appThemeModeNotifier.value = ThemeMode.light;
-  }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -242,7 +247,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
                     final media = MediaQuery.of(context);
                     final systemScale = media.textScaler.scale(1);
                     final effectiveScale =
-                        (systemScale * textScale).clamp(0.75, 1.5).toDouble();
+                        (systemScale * textScale).clamp(0.65, 1.5).toDouble();
                     return MediaQuery(
                       data: media.copyWith(
                         textScaler: TextScaler.linear(effectiveScale),

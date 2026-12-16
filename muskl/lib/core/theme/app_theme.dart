@@ -44,11 +44,11 @@ class AppTheme {
         ),
         titleMedium: text.titleMedium?.copyWith(
           fontWeight: FontWeight.w700,
-          fontSize: 17,
+          fontSize: 16,
         ),
-        bodyLarge: text.bodyLarge?.copyWith(fontSize: 16, height: 1.35),
-        bodyMedium: text.bodyMedium?.copyWith(fontSize: 15, height: 1.35),
-        bodySmall: text.bodySmall?.copyWith(fontSize: 13, height: 1.3),
+        bodyLarge: text.bodyLarge?.copyWith(fontSize: 15, height: 1.35),
+        bodyMedium: text.bodyMedium?.copyWith(fontSize: 14, height: 1.35),
+        bodySmall: text.bodySmall?.copyWith(fontSize: 12, height: 1.3),
         labelSmall: text.labelSmall?.copyWith(
           fontWeight: FontWeight.w700,
           fontSize: 12,
@@ -173,10 +173,10 @@ class AppTheme {
         titleLarge: text.titleLarge?.copyWith(
             fontWeight: FontWeight.w800, fontSize: 21, letterSpacing: -0.2),
         titleMedium: text.titleMedium
-            ?.copyWith(fontWeight: FontWeight.w700, fontSize: 17),
-        bodyLarge: text.bodyLarge?.copyWith(fontSize: 16, height: 1.35),
-        bodyMedium: text.bodyMedium?.copyWith(fontSize: 15, height: 1.35),
-        bodySmall: text.bodySmall?.copyWith(fontSize: 13, height: 1.3),
+            ?.copyWith(fontWeight: FontWeight.w700, fontSize: 16),
+        bodyLarge: text.bodyLarge?.copyWith(fontSize: 15, height: 1.35),
+        bodyMedium: text.bodyMedium?.copyWith(fontSize: 14, height: 1.35),
+        bodySmall: text.bodySmall?.copyWith(fontSize: 12, height: 1.3),
         labelSmall: text.labelSmall?.copyWith(
             fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 1.2),
       ),

@@ -23,7 +23,7 @@ class AppColors {
   static Color get white =>
       isLightMode ? const Color(0xFF191B21) : const Color(0xFFFFFFFF);
   static Color get textMuted =>
-      isLightMode ? const Color(0xFF666B75) : const Color(0xFFB8B8C0);
+      isLightMode ? const Color(0xFF4E535D) : const Color(0xFFB8B8C0);
   static Color get success =>
       isLightMode ? const Color(0xFF16804D) : const Color(0xFF3DDC84);
   static const buttonForeground = Color(0xFFFFFFFF);

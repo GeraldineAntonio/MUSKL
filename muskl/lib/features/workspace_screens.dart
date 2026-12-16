@@ -822,7 +822,7 @@ class AccessibilitySettingsScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   Row(children: [
                     for (final (index, option) in const [
-                      (0.8, 'Pequeña'),
+                      (0.7, 'Pequeña'),
                       (1.0, 'Normal'),
                       (1.1, 'Grande'),
                     ].indexed) ...[
@@ -1543,28 +1543,38 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
       final dashboard = await authController.clientDashboard();
       if (!mounted) return;
       final openDays = _openGymWeekdays(dashboard['gym_opening_hours']);
-      final today = DateTime.now().weekday;
-      final availableDays = openDays.where((day) => day >= today).toList()
-        ..sort();
       setState(() {
         _openGymDays = openDays;
         _gymScheduleLoading = false;
-        if (_historyPhaseId == null &&
-            !availableDays.contains(_day) &&
-            availableDays.isNotEmpty) {
-          _day = availableDays.first;
-          _load();
-        }
       });
     } catch (_) {
       if (mounted) setState(() => _gymScheduleLoading = false);
     }
   }
 
-  List<int> _availableRoutineDays() {
-    final days = _openGymDays.toList()..sort();
-    final today = DateTime.now().weekday;
-    return days.where((day) => day >= today).toList();
+  String _unavailableDayMessage(Map<String, dynamic> data) {
+    switch (data['day_status']?.toString()) {
+      case 'completed':
+        return '¡Ya completaste la rutina de este día! Puedes consultar los ejercicios en el Historial.';
+      case 'session_recorded':
+        return 'La sesión de este día ya quedó registrada.';
+      case 'rescheduled':
+        return 'La sesión quedó pendiente y se recorrió para el siguiente día disponible.';
+      case 'queued':
+        return 'Esta sesión se habilitará después de completar la rutina pendiente anterior.';
+      case 'not_assigned':
+        return 'Esta rutina todavía no estaba asignada cuando llegó este día.';
+      case 'rest':
+        return 'Este es un día de descanso; no tiene ejercicios programados.';
+      case 'missed':
+        return 'Este día ya pasó. La sesión pendiente ya no está disponible esta semana.';
+      case 'closed':
+        return 'El gimnasio permanece cerrado este día; no hay rutina ni asistencia programada.';
+      default:
+        return data['day_unavailable_reason'] == 'closed'
+            ? 'El gimnasio permanece cerrado este día; no hay rutina ni asistencia programada.'
+            : 'Este día ya pasó. Los ejercicios no están disponibles para abrir.';
+    }
   }
 
   Future<void> _configureSpeech() async {
@@ -1851,53 +1861,52 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
       items: _clientNav,
       selected: 1,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (_gymScheduleLoading)
-          const LinearProgressIndicator(minHeight: 2)
-        else if (_availableRoutineDays().isEmpty)
-          const MusklCard(
-              child: Text(
-                  'El gimnasio está cerrado el resto de esta semana. Podrás consultar la rutina cuando haya un día abierto.'))
-        else
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final day in _availableRoutineDays()) ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: InkWell(
-                    onTap: () => setState(() {
-                      _day = day;
-                      _load();
-                    }),
-                    child: MusklCard(
-                      selected: _day == day,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 11, vertical: 9),
-                      child: Text(
-                        const [
-                          'LUN',
-                          'MAR',
-                          'MIÉ',
-                          'JUE',
-                          'VIE',
-                          'SÁB',
-                          'DOM'
-                        ][day - 1],
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12),
+        if (_gymScheduleLoading) const LinearProgressIndicator(minHeight: 2),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            for (final day in const [1, 2, 3, 4, 5, 6, 7]) ...[
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InkWell(
+                  onTap: () => setState(() {
+                    _day = day;
+                    _load();
+                  }),
+                  child: MusklCard(
+                    selected: _day == day,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                    child: Text(
+                      const [
+                        'LUN',
+                        'MAR',
+                        'MIÉ',
+                        'JUE',
+                        'VIE',
+                        'SÁB',
+                        'DOM'
+                      ][day - 1],
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: _gymScheduleLoading || _openGymDays.contains(day)
+                            ? AppColors.white
+                            : AppColors.textMuted,
                       ),
                     ),
                   ),
                 ),
-              ],
-            ]),
-          ),
+              ),
+            ],
+          ]),
+        ),
         if (!_gymScheduleLoading && _historyPhaseId == null)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              'Solo puedes consultar los días abiertos desde hoy hasta el domingo. Los días anteriores ya no están disponibles.',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+              'Los días anteriores siguen visibles para consultar si completaste la sesión o si se recorrió. Solo hoy y los próximos días pueden abrir ejercicios.',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 10),
             ),
           ),
         Padding(
@@ -1968,11 +1977,6 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
         FutureBuilder<Map<String, dynamic>>(
           future: _routine,
           builder: (context, snapshot) {
-            if (!_gymScheduleLoading &&
-                _historyPhaseId == null &&
-                _availableRoutineDays().isEmpty) {
-              return const SizedBox.shrink();
-            }
             if (snapshot.connectionState == ConnectionState.waiting)
               return const Center(child: CircularProgressIndicator());
             if (snapshot.hasError)
@@ -1980,10 +1984,35 @@ class _ClientRoutineScreenState extends State<ClientRoutineScreen>
                   style: const TextStyle(color: AppColors.red));
             final data = snapshot.data ?? {};
             if (data['day_unavailable'] == true) {
+              final dayName = _weekDays[_day - 1];
               return MusklCard(
-                  child: Text(data['day_unavailable_reason'] == 'closed'
-                      ? 'El gimnasio está cerrado ese día, por eso no se muestra la rutina ni se puede registrar asistencia.'
-                      : 'Ese día ya pasó. La rutina solo está disponible desde hoy hasta el domingo.'));
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      data['day_status'] == 'completed'
+                          ? Icons.check_circle_outline
+                          : data['day_status'] == 'rescheduled'
+                              ? Icons.event_repeat_outlined
+                              : Icons.info_outline,
+                      color: AppColors.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('$dayName · estado de la sesión',
+                              style: Theme.of(context).textTheme.titleSmall),
+                          const SizedBox(height: 3),
+                          Text(_unavailableDayMessage(data),
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
             }
             if (data['assigned'] != true)
               return const Column(children: [

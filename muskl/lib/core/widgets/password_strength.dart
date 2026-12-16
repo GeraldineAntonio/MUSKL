@@ -53,12 +53,20 @@ class PasswordStrength extends StatelessWidget {
         const SizedBox(height: 6),
         Text(
           password.isEmpty
-              ? 'Mínimo 8 caracteres: mayúscula, minúscula, número y carácter especial'
+              ? 'Completa los requisitos de seguridad'
               : 'Seguridad: $label',
           style: Theme.of(context)
               .textTheme
               .bodyMedium
               ?.copyWith(color: AppColors.textMuted, fontSize: 14),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Debe tener mínimo 8 caracteres, una mayúscula, una minúscula, un número y un signo especial.',
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: AppColors.textMuted, fontSize: 12),
         ),
       ],
     );

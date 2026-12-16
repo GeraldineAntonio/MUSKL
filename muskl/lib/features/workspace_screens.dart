@@ -853,7 +853,6 @@ class AccessibilitySettingsScreen extends StatelessWidget {
 }
 
 void _setThemeMode(ThemeMode mode) {
-  AppColors.isLightMode = mode == ThemeMode.light;
   appThemeModeNotifier.value = mode;
   unawaited(appPreferencesStorage.write(
     key: 'app_theme_mode',
@@ -2267,22 +2266,17 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
     _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
     _controller.initialize().then((_) async {
       await _controller.setLooping(true);
+      await _controller.setVolume(0);
       if (!mounted) return;
       setState(() {});
       await _controller.play();
     }).catchError((Object error) {
       if (mounted) setState(() => _error = error);
     });
-    _controller.addListener(_onVideoChanged);
-  }
-
-  void _onVideoChanged() {
-    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _controller.removeListener(_onVideoChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -2302,22 +2296,7 @@ class _ExerciseVideoState extends State<_ExerciseVideo> {
         constraints: const BoxConstraints(maxWidth: 420, maxHeight: 340),
         child: AspectRatio(
           aspectRatio: aspectRatio > 0 ? aspectRatio : 16 / 9,
-          child: Stack(fit: StackFit.expand, children: [
-            VideoPlayer(_controller),
-            Center(
-              child: IconButton.filledTonal(
-                tooltip: _controller.value.isPlaying
-                    ? 'Pausar video'
-                    : 'Reproducir video',
-                onPressed: () => _controller.value.isPlaying
-                    ? _controller.pause()
-                    : _controller.play(),
-                icon: Icon(_controller.value.isPlaying
-                    ? Icons.pause
-                    : Icons.play_arrow),
-              ),
-            ),
-          ]),
+          child: VideoPlayer(_controller),
         ),
       ),
     );

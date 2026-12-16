@@ -58,16 +58,14 @@ class AuthScaffold extends StatelessWidget {
                         else
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 20),
-                            child: Row(children: [
-                              Icon(Icons.fitness_center,
-                                  color: AppColors.red, size: 28),
-                              SizedBox(width: 12),
-                              Text('MUSKL',
-                                  style: TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 2)),
-                            ]),
+                            child: Image(
+                              image: AssetImage(
+                                  'assets/images/muskl_logo_transparent.png'),
+                              width: 170,
+                              height: 150,
+                              alignment: Alignment.centerLeft,
+                              fit: BoxFit.contain,
+                            ),
                           ),
                         const SizedBox(height: 24),
                         if (kicker != null) ...[

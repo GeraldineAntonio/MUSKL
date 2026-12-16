@@ -80,27 +80,12 @@ class _SplashScreenState extends State<SplashScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 66,
-                      height: 66,
-                      decoration: BoxDecoration(
-                        color: AppColors.red,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Icon(Icons.fitness_center,
-                          size: 34, color: AppColors.white),
+                    Image.asset(
+                      'assets/images/muskl_logo_transparent.png',
+                      width: 240,
+                      height: 240,
+                      fit: BoxFit.contain,
                     ),
-                    const SizedBox(height: 14),
-                    Text('MUSKL',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.headlineLarge),
-                    const SizedBox(height: 8),
-                    Text('ENTRENA · REGISTRA · SUPERA',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: AppColors.textMuted,
-                              letterSpacing: 2,
-                            )),
                   ],
                 ),
               ),
@@ -152,16 +137,13 @@ class WelcomeScreen extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Row(children: [
-                                Icon(Icons.fitness_center,
-                                    color: AppColors.red),
-                                SizedBox(width: 12),
-                                Text('MUSKL',
-                                    style: TextStyle(
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 2)),
-                              ]),
+                              Image.asset(
+                                'assets/images/muskl_logo_transparent.png',
+                                width: 190,
+                                height: 190,
+                                alignment: Alignment.centerLeft,
+                                fit: BoxFit.contain,
+                              ),
                               const SizedBox(height: 48),
                               Text('Tu entrenamiento.\nTu siguiente paso.',
                                   style: Theme.of(context)

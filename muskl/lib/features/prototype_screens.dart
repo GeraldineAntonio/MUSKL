@@ -91,11 +91,11 @@ Widget _profileDetail(String label, String value, {IconData? icon}) => Padding(
         ),
       ]),
     );
-const _goalImages = {
-  'Bajar de peso': 'assets/images/goals/bajar_de_peso.jpeg',
-  'Masa muscular': 'assets/images/goals/masa_muscular.jpg',
-  'Resistencia': 'assets/images/goals/resistencia.jpeg',
-  'Fuerza': 'assets/images/goals/fuerza.jpeg',
+const _goalIcons = {
+  'Bajar de peso': Icons.local_fire_department_outlined,
+  'Masa muscular': Icons.fitness_center,
+  'Resistencia': Icons.directions_run,
+  'Fuerza': Icons.bolt,
 };
 
 Map<int, List<Map<String, dynamic>>> _groupExercises(
@@ -2347,8 +2347,20 @@ class _OnboardingStartScreenState extends State<OnboardingStartScreen> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: selected ? AppColors.accent : Colors.white24,
-                          width: selected ? 3 : 1,
+                          color: selected
+                              ? AppColors.accent
+                              : AppColors.surfaceHigh,
+                          width: selected ? 2 : 1,
+                        ),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: selected
+                              ? [
+                                  AppColors.red.withValues(alpha: .2),
+                                  AppColors.surface,
+                                ]
+                              : [AppColors.surfaceRaised, AppColors.surface],
                         ),
                       ),
                       child: ClipRRect(
@@ -2356,37 +2368,31 @@ class _OnboardingStartScreenState extends State<OnboardingStartScreen> {
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            Image.asset(_goalImages[goal]!, fit: BoxFit.cover),
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Color(0xCC000000),
-                                  ],
-                                  stops: [0.35, 1],
+                            Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  _goalIcons[goal] ?? Icons.fitness_center,
+                                  size: 46,
+                                  color: selected
+                                      ? AppColors.red
+                                      : AppColors.accent,
                                 ),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.bottomLeft,
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Text(
-                                  goal,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                    shadows: [
-                                      Shadow(
-                                          blurRadius: 8, color: Colors.black),
-                                    ],
+                                const SizedBox(height: 14),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 8),
+                                  child: Text(
+                                    goal,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: AppColors.white,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
                             if (selected)
                               Positioned(

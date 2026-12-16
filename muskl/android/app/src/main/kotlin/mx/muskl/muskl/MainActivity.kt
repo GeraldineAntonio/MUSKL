@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.Manifest
 import androidx.core.content.FileProvider
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import java.io.File
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
@@ -43,9 +44,20 @@ class MainActivity : FlutterActivity() {
             "mx.muskl.muskl/permissions",
         ).setMethodCallHandler { call, result ->
             when (call.method) {
-                "isFreshInstall" -> {
-                    val info = packageManager.getPackageInfo(packageName, 0)
-                    result.success(info.firstInstallTime == info.lastUpdateTime)
+                "areNotificationsEnabled" -> {
+                    val notificationsEnabled =
+                        NotificationManagerCompat.from(this).areNotificationsEnabled()
+                    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        getSystemService(NotificationManager::class.java)
+                            .getNotificationChannel(notificationChannelId)
+                    } else {
+                        null
+                    }
+                    result.success(
+                        notificationsEnabled &&
+                            (channel == null ||
+                                channel.importance != NotificationManager.IMPORTANCE_NONE),
+                    )
                 }
                 "isCameraPermissionGranted" -> result.success(
                     checkSelfPermission(Manifest.permission.CAMERA) ==

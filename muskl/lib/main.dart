@@ -74,6 +74,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   bool _showingAppUpdate = false;
   bool _promptingEntryPermissions = false;
   bool _syncingGrantedPushPermission = false;
+  bool _entryPermissionsSatisfied = false;
   int? _promptedUpdateBuild;
 
   @override
@@ -111,7 +112,8 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
         defaultTargetPlatform != TargetPlatform.android ||
         _checkingAppUpdate ||
         _showingAppUpdate ||
-        _promptingEntryPermissions) {
+        _promptingEntryPermissions ||
+        !_entryPermissionsSatisfied) {
       return;
     }
     _checkingAppUpdate = true;
@@ -152,7 +154,6 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   }
 
   Future<void> _requestEntryPermissionsOnce() async {
-    const promptKey = 'app_entry_permissions_prompted_v1';
     if (_promptingEntryPermissions ||
         kIsWeb ||
         defaultTargetPlatform != TargetPlatform.android) {
@@ -161,25 +162,26 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     _promptingEntryPermissions = true;
     try {
       const permissions = MethodChannel('mx.muskl.muskl/permissions');
-      if (await appPreferencesStorage.read(key: promptKey) == 'true') return;
-      final isFreshInstall =
-          await permissions.invokeMethod<bool>('isFreshInstall') ?? false;
-      if (!isFreshInstall) {
-        // App updates preserve the user's existing setup and never reopen the
-        // first-install permission flow.
-        await appPreferencesStorage.write(key: promptKey, value: 'true');
-        return;
-      }
       while (mounted) {
-        final notificationsAllowed =
-            await pushNotificationService.hasNotificationPermission();
-        final cameraAllowed =
-            await permissions.invokeMethod<bool>('isCameraPermissionGranted') ??
-                false;
+        var notificationsAllowed = false;
+        var cameraAllowed = false;
+        try {
+          notificationsAllowed =
+              await pushNotificationService.hasNotificationPermission();
+          notificationsAllowed = notificationsAllowed &&
+              (await permissions
+                      .invokeMethod<bool>('areNotificationsEnabled') ??
+                  false);
+        } catch (_) {}
+        try {
+          cameraAllowed = await permissions
+                  .invokeMethod<bool>('isCameraPermissionGranted') ??
+              false;
+        } catch (_) {}
         if (notificationsAllowed && cameraAllowed) {
+          _entryPermissionsSatisfied = true;
           final wasPermissionGranted = await appPreferencesStorage.read(
               key: 'app_notifications_permission_granted');
-          await appPreferencesStorage.write(key: promptKey, value: 'true');
           await appPreferencesStorage.write(
               key: 'app_notifications_permission_granted', value: 'true');
           await appPreferencesStorage.write(
@@ -199,50 +201,49 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
           if (!cameraAllowed) 'cámara',
         ].join(' y ');
         final context = appNavigatorKey.currentContext;
-        if (context == null || !context.mounted) return;
+        if (context == null || !context.mounted) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          continue;
+        }
         final action = await showDialog<String>(
           context: context,
           barrierDismissible: false,
-          builder: (dialogContext) => PopScope(
-            canPop: false,
-            child: AlertDialog(
-              title: const Text('Activa los permisos'),
-              content: Text(
-                'Para usar MUSKL, activa el permiso de $missing. Puedes volver a intentarlo o abrir los ajustes del teléfono.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, 'settings'),
-                  child: const Text('Abrir ajustes'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, 'retry'),
-                  child: const Text('Activar permisos'),
-                ),
-              ],
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Activa los permisos'),
+            content: Text(
+              'Para usar MUSKL, activa los permisos de $missing. Pulsa “Activar permisos” o habilítalos en los ajustes del teléfono.',
             ),
+            scrollable: true,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'settings'),
+                child: const Text('Abrir ajustes'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, 'retry'),
+                child: const Text('Activar permisos'),
+              ),
+            ],
           ),
         );
         if (action == 'settings') {
           await permissions.invokeMethod<void>('openAppSettings');
           return;
         }
-        if (action != 'retry') return;
+        if (action != 'retry') continue;
         if (!notificationsAllowed) {
-          await pushNotificationService.requestNotificationPermission();
+          try {
+            await pushNotificationService.requestNotificationPermission();
+          } catch (_) {}
         }
         if (!cameraAllowed) {
-          final allowed =
-              await permissions.invokeMethod<bool>('requestCameraPermission') ??
-                  false;
-          await appPreferencesStorage.write(
-            key: 'app_camera_permission_granted',
-            value: allowed ? 'true' : 'false',
-          );
+          try {
+            await permissions.invokeMethod<bool>('requestCameraPermission');
+          } catch (_) {}
         }
       }
     } catch (_) {
-      // A configuration error should not make the application crash-loop.
+      _entryPermissionsSatisfied = false;
     } finally {
       _promptingEntryPermissions = false;
     }

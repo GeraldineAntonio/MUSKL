@@ -937,7 +937,11 @@ def _notify_admins_of_staff_request(cur, gym_id: uuid.UUID, request_user: dict) 
     admins = cur.execute("""SELECT id, admin_notification_preferences
         FROM users WHERE gym_id = %s AND role = 'admin' AND status = 'active'""",
         (gym_id,)).fetchall()
-    role_name = 'entrenador' if request_user['role'] == 'trainer' else 'administrador'
+    role_name = {
+        'client': 'socio',
+        'trainer': 'entrenador',
+        'admin': 'administrador',
+    }.get(request_user['role'], 'cuenta')
     full_name = f"{request_user['first_name']} {request_user['last_name']}".strip()
     for admin in admins:
         preferences = admin['admin_notification_preferences'] or {}
@@ -1394,7 +1398,7 @@ def register_google_client(payload: GoogleClientRegistration) -> dict:
             user = _create_user(
                 cur,
                 role='client',
-                status='active_no_onboarding',
+                status='pending',
                 first_name=first_name,
                 last_name=last_name,
                 email=email,
@@ -1433,6 +1437,11 @@ def register_google_client(payload: GoogleClientRegistration) -> dict:
                 (group['id'],)).fetchone()['count']
             cur.execute("INSERT INTO client_group_members (group_id, user_id, is_primary) VALUES (%s, %s, %s)",
                         (group['id'], user['id'], current_members == 0))
+            cur.execute("""INSERT INTO account_audit_events
+                (gym_id, subject_id, event_type)
+                VALUES (%s, %s, 'client_registration_submitted')""",
+                (GYM_ID, user['id']))
+            _notify_admins_of_staff_request(cur, GYM_ID, user)
             return _session_response(cur, user)
 
 
@@ -1533,7 +1542,7 @@ def register_client(payload: ClientRegistration) -> dict:
                     if same_person:
                         raise _problem(409, 'PERSON_NAME_IN_USE',
                                        'Ya existe una ficha con ese nombre y fecha de nacimiento. Revisa el número de socio.')
-                user = _create_user(cur, role='client', status='active_no_onboarding',
+                user = _create_user(cur, role='client', status='pending',
                                     first_name=first_name, last_name=last_name,
                                     email=str(payload.email),
                                     phone=payload.phone or (registry['phone'] if registry else None),
@@ -1572,6 +1581,11 @@ def register_client(payload: ClientRegistration) -> dict:
                                               (group['id'],)).fetchone()['count']
                 cur.execute('INSERT INTO client_group_members (group_id, user_id, is_primary) VALUES (%s, %s, %s)',
                             (group['id'], user['id'], current_members == 0))
+                cur.execute("""INSERT INTO account_audit_events
+                    (gym_id, subject_id, event_type)
+                    VALUES (%s, %s, 'client_registration_submitted')""",
+                    (GYM_ID, user['id']))
+                _notify_admins_of_staff_request(cur, GYM_ID, user)
                 verification_code = _new_registration_email_code(cur, user['id'])
     except HTTPException:
         _cleanup_profile_photo(storage_key)
@@ -1863,12 +1877,17 @@ def register_client_group_members(payload: ClientGroupRegistration,
                     if same_person:
                         raise _problem(409, 'PERSON_NAME_IN_USE',
                                        'Ya existe una ficha con ese nombre y fecha de nacimiento.')
-                user = _create_user(cur, role='client', status='active_no_onboarding',
+                user = _create_user(cur, role='client', status='pending',
                     first_name=first_name, last_name=last_name, email=email,
                     phone=member.phone or (registry['phone'] if registry else None),
                     password=member.password,
                     member_number=group['member_number'], email_verified=False,
                     birth_date=birth_date)
+                cur.execute("""INSERT INTO account_audit_events
+                    (gym_id, subject_id, event_type)
+                    VALUES (%s, %s, 'client_registration_submitted')""",
+                    (client['gym_id'], user['id']))
+                _notify_admins_of_staff_request(cur, client['gym_id'], user)
                 pending_codes.append((email, _new_registration_email_code(cur, user['id'])))
                 if registry is None:
                     payment_due_on = cur.execute("SELECT (now() AT TIME ZONE timezone)::date AS date FROM gyms WHERE id = %s",
@@ -3247,7 +3266,7 @@ def trainer_routine_detail(routine_id: uuid.UUID,
             (routine_id,)).fetchall()
         exercises = conn.execute("""SELECT e.id, e.phase_id, rp.phase_number, e.day_number,
                 e.position, e.exercise_catalog_id AS catalog_id, e.name, e.sets, e.reps,
-                e.rest_seconds, e.instructions,
+                e.rest_seconds, e.instructions, ec.muscle_group, ec.equipment,
                 CASE WHEN tm.media_key IS NOT NULL THEN NULL
                      ELSE COALESCE(ec.media_url, e.media_url) END AS media_url,
                 COALESCE(tm.media_mime, ec.media_mime) AS media_mime,
@@ -5092,11 +5111,11 @@ def update_admin_preferences(payload: AdminPreferencesUpdate,
 def admin_dashboard(admin: dict = Depends(active_admin)) -> dict:
     with pool.connection() as conn:
         stats = conn.execute("""SELECT
-            (SELECT count(*) FROM users WHERE gym_id = %s AND role = 'client' AND status <> 'deactivated') AS clients,
+            (SELECT count(*) FROM users WHERE gym_id = %s AND role = 'client' AND status IN ('active', 'active_no_onboarding')) AS clients,
             (SELECT count(*) FROM users WHERE gym_id = %s AND role = 'trainer' AND status = 'active') AS trainers,
             (SELECT count(*) FROM routines r JOIN users t ON t.id = r.trainer_id
               WHERE r.gym_id = %s AND r.active) AS routines,
-            (SELECT count(*) FROM users WHERE gym_id = %s AND role IN ('trainer', 'admin') AND status = 'pending') AS pending_requests,
+            (SELECT count(*) FROM users WHERE gym_id = %s AND role IN ('client', 'trainer', 'admin') AND status = 'pending') AS pending_requests,
             (SELECT count(*) FROM admin_deactivation_requests
               WHERE gym_id = %s AND status = 'pending') AS pending_admin_deactivation_requests,
             (SELECT count(*) FROM trainer_deactivation_requests
@@ -5509,6 +5528,7 @@ def admin_routine_detail(routine_id: uuid.UUID,
         exercises = conn.execute("""SELECT re.id, re.phase_id, rp.phase_number,
                 re.day_number, re.position, re.exercise_catalog_id AS catalog_id,
                 re.name, re.sets, re.reps, re.rest_seconds, re.instructions,
+                ec.muscle_group, ec.equipment,
                 CASE WHEN tm.media_key IS NOT NULL THEN NULL
                      ELSE COALESCE(ec.media_url, re.media_url) END AS media_url,
                 COALESCE(tm.media_mime, ec.media_mime) AS media_mime,
@@ -6077,13 +6097,13 @@ def revoke_invite(invite_id: uuid.UUID, admin: dict = Depends(active_admin)) -> 
 @app.get('/api/v1/admin/staff-requests')
 def staff_requests(admin: dict = Depends(active_admin)) -> list[dict]:
     with pool.connection() as conn:
-        return conn.execute("""SELECT u.id, u.role, u.first_name, u.last_name, u.email, u.phone, u.created_at,
+        return conn.execute("""SELECT u.id, u.role, u.first_name, u.last_name, u.email, u.phone, u.member_number, u.created_at,
            tp.specialty,
            coalesce((SELECT jsonb_agg(jsonb_build_object('id', tc.id, 'title', tc.title)
                ORDER BY tc.created_at) FROM trainer_certifications tc
                WHERE tc.trainer_id = u.id), '[]'::jsonb) AS certifications
            FROM users u LEFT JOIN trainer_profiles tp ON tp.user_id = u.id
-           WHERE u.gym_id = %s AND u.status = 'pending' AND u.role IN ('trainer', 'admin')
+           WHERE u.gym_id = %s AND u.status = 'pending' AND u.role IN ('client', 'trainer', 'admin')
             ORDER BY u.created_at""", (admin['gym_id'],)).fetchall()
 
 
@@ -6139,17 +6159,18 @@ def mark_admin_notification_read(notification_id: uuid.UUID,
 @app.post('/api/v1/admin/staff-requests/{user_id}/review')
 def review_staff(user_id: uuid.UUID, payload: StaffReviewRequest,
                  admin: dict = Depends(active_admin)) -> dict:
-    new_status = 'active' if payload.approved else 'rejected'
     with pool.connection() as conn:
         with conn.cursor() as cur:
-            user = cur.execute("SELECT id, role, email FROM users WHERE id = %s AND gym_id = %s AND status = 'pending' AND role IN ('trainer', 'admin') FOR UPDATE",
+            user = cur.execute("SELECT id, role, email FROM users WHERE id = %s AND gym_id = %s AND status = 'pending' AND role IN ('client', 'trainer', 'admin') FOR UPDATE",
                                (user_id, admin['gym_id'])).fetchone()
             if user is None:
                 raise _problem(404, 'REQUEST_NOT_FOUND', 'La solicitud ya no está pendiente.')
+            new_status = ('active_no_onboarding' if user['role'] == 'client'
+                          else 'active') if payload.approved else 'rejected'
             cur.execute('UPDATE users SET status = %s::account_status, status_reason = %s, rejected_at = %s, rejected_by = %s WHERE id = %s',
                         (new_status, None if payload.approved else payload.reason, None if payload.approved else datetime.now(UTC), None if payload.approved else admin['id'], user_id))
             cur.execute('INSERT INTO account_audit_events (gym_id, actor_id, subject_id, event_type, details) VALUES (%s, %s, %s, %s, %s)',
-                        (admin['gym_id'], admin['id'], user_id, 'staff_request_reviewed', Jsonb({'approved': payload.approved, 'reason': payload.reason})))
+                        (admin['gym_id'], admin['id'], user_id, 'account_registration_reviewed', Jsonb({'role': user['role'], 'approved': payload.approved, 'reason': payload.reason})))
             cur.execute('INSERT INTO notifications (user_id, kind, title, body) VALUES (%s, %s, %s, %s)',
                         (user_id, 'staff_request', 'Solicitud revisada', 'El gimnasio revisó tu solicitud. Inicia sesión para ver el resultado.'))
     result = ('aprobada' if payload.approved else 'rechazada')

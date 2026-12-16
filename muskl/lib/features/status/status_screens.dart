@@ -85,8 +85,8 @@ class _StatusLayout extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(message,
                     textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                        color: AppColors.textMuted, fontSize: 16)),
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: AppColors.textMuted, fontSize: 16)),
                 if (details.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   MusklCard(
@@ -101,7 +101,8 @@ class _StatusLayout extends StatelessWidget {
                                 Expanded(
                                   child: Text(k.toUpperCase(),
                                       style: theme.textTheme.labelSmall
-                                          ?.copyWith(color: AppColors.textMuted)),
+                                          ?.copyWith(
+                                              color: AppColors.textMuted)),
                                 ),
                                 Expanded(
                                   flex: 2,
@@ -128,7 +129,7 @@ class _StatusLayout extends StatelessWidget {
   }
 }
 
-/// Entrenador o admin esperando aprobación.
+/// Cuenta nueva esperando aprobación del gimnasio.
 class PendingScreen extends StatelessWidget {
   const PendingScreen({super.key});
   @override
@@ -137,7 +138,7 @@ class PendingScreen extends StatelessWidget {
         iconColor: AppColors.accent,
         title: 'Cuenta en revisión',
         message:
-            'Tu solicitud está siendo revisada por el gimnasio. Te avisaremos por correo cuando sea aprobada.',
+            'Tu cuenta está siendo revisada por el gimnasio. Podrás entrar a tu perfil cuando la aprueben; te avisaremos por correo.',
         buttonLabel: 'Cerrar sesión',
         returnHomeOnBack: true,
       );
@@ -151,7 +152,7 @@ class RejectedScreen extends StatelessWidget {
     final s = authController.session;
     return _StatusLayout(
       icon: Icons.block,
-      iconColor: AppColors.red,
+      iconColor: AppColors.danger,
       title: 'Solicitud rechazada',
       message: 'El gimnasio no aprobó tu solicitud de cuenta.',
       details: [('Motivo', s?.reason ?? 'No especificado')],
@@ -167,7 +168,7 @@ class DeactivatedScreen extends StatelessWidget {
     final s = authController.session;
     return _StatusLayout(
       icon: Icons.person_off_outlined,
-      iconColor: AppColors.red,
+      iconColor: AppColors.danger,
       title: 'Tu cuenta fue dada de baja',
       message:
           'Ya no puedes acceder a MUSKL. Puedes solicitar que el gimnasio reactive tu cuenta antes de la fecha límite indicada; después se eliminarán tus datos personales y actividad asociada.',

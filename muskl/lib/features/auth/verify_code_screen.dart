@@ -122,7 +122,7 @@ class _VerifyCodeScreenState extends State<VerifyCodeScreen> {
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!,
-              style: const TextStyle(color: AppColors.red, fontSize: 15)),
+              style: const TextStyle(color: AppColors.danger, fontSize: 15)),
         ],
         SizedBox(height: 24),
         Center(

@@ -21,7 +21,7 @@ class AppTheme {
         primary: AppColors.red,
         secondary: AppColors.accent,
         surface: AppColors.surface,
-        error: AppColors.red,
+        error: AppColors.danger,
       ),
       textTheme: text.copyWith(
         // Tipografía redondeada y legible para acercarnos al estilo Nu Sans.
@@ -78,11 +78,11 @@ class AppTheme {
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radius + 2),
-          borderSide: BorderSide(color: AppColors.red),
+          borderSide: BorderSide(color: AppColors.danger),
         ),
         focusedErrorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(radius + 2),
-          borderSide: BorderSide(color: AppColors.red, width: 1.5),
+          borderSide: BorderSide(color: AppColors.danger, width: 1.5),
         ),
       ),
       chipTheme: base.chipTheme.copyWith(
@@ -157,7 +157,7 @@ class AppTheme {
         onSecondary: AppColors.buttonForeground,
         surface: AppColors.surface,
         onSurface: AppColors.white,
-        error: AppColors.accent,
+        error: AppColors.danger,
       ),
       textTheme: text.copyWith(
         headlineLarge: text.headlineLarge?.copyWith(

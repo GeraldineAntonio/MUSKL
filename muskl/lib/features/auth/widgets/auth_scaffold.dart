@@ -56,15 +56,17 @@ class AuthScaffold extends StatelessWidget {
                                 : context.go('/login'),
                           )
                         else
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 20),
-                            child: Image(
-                              image: AssetImage(
-                                  'assets/images/muskl_logo_transparent.png'),
-                              width: 170,
-                              height: 150,
-                              alignment: Alignment.centerLeft,
-                              fit: BoxFit.contain,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 20),
+                            child: Container(
+                              width: 64,
+                              height: 64,
+                              decoration: BoxDecoration(
+                                color: AppColors.red,
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: Icon(Icons.fitness_center,
+                                  color: AppColors.white, size: 34),
                             ),
                           ),
                         const SizedBox(height: 24),

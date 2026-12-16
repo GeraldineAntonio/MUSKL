@@ -62,7 +62,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             ],
             if (_error != null) ...[
               const SizedBox(height: 10),
-              Text(_error!, style: const TextStyle(color: AppColors.red)),
+              Text(_error!, style: const TextStyle(color: AppColors.danger)),
             ],
             const SizedBox(height: 8),
           ],

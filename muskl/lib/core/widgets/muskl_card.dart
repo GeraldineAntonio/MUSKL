@@ -33,7 +33,7 @@ class MusklCard extends StatelessWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: isLight
-                      ? const [Color(0xFFFFE6EA), Color(0xFFFFF4F5)]
+                      ? const [Color(0xFFE5F0FF), Color(0xFFF4F8FF)]
                       : const [Color(0xFF32191E), Color(0xFF21171B)],
                 )
               : LinearGradient(

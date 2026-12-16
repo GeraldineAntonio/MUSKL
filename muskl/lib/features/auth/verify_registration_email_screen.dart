@@ -65,8 +65,11 @@ class _VerifyRegistrationEmailScreenState
           email: widget.email, code: _code);
       if (mounted) {
         final session = authController.session!;
-        context
-            .go(session.role == UserRole.client ? '/onboarding' : '/pending');
+        context.go(session.status == AccountStatus.pending
+            ? '/pending'
+            : session.role == UserRole.client
+                ? '/onboarding'
+                : '/pending');
       }
     } on AuthException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -127,7 +130,7 @@ class _VerifyRegistrationEmailScreenState
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
-            Text(_error!, style: const TextStyle(color: AppColors.red)),
+            Text(_error!, style: const TextStyle(color: AppColors.danger)),
           ],
           SizedBox(height: 24),
           Center(

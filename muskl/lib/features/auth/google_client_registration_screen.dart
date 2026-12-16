@@ -354,11 +354,11 @@ class _GoogleClientRegistrationScreenState
                   const SizedBox(height: 14),
                   MusklCard(
                       child: Row(children: [
-                    const Icon(Icons.error_outline, color: AppColors.red),
+                    const Icon(Icons.error_outline, color: AppColors.danger),
                     const SizedBox(width: 8),
                     Expanded(
                         child: Text(_error!,
-                            style: const TextStyle(color: AppColors.red))),
+                            style: const TextStyle(color: AppColors.danger))),
                   ])),
                 ],
                 const SizedBox(height: 10),

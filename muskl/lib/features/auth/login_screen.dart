@@ -380,15 +380,15 @@ class _ErrorBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.red.withValues(alpha: 0.12),
+        color: AppColors.danger.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.red.withValues(alpha: 0.5)),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.5)),
       ),
       child: Row(
         children: [
           Icon(
             offline ? Icons.wifi_off : Icons.error_outline,
-            color: AppColors.red,
+            color: AppColors.danger,
           ),
           const SizedBox(width: 10),
           Expanded(

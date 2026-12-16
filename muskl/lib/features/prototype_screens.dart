@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../core/theme/app_colors.dart';
 import '../core/widgets/muskl_button.dart';
 import '../core/widgets/muskl_card.dart';
+import '../core/widgets/exercise_preview.dart';
 import '../core/widgets/muskl_text_field.dart';
 import '../core/widgets/password_strength.dart';
 import '../core/widgets/profile_photo_avatar.dart';
@@ -118,12 +119,13 @@ String _weekdayName(int day) => [
       'Domingo'
     ][day - 1];
 
-Widget _phaseExerciseCard(Map<String, dynamic> exercise) {
+Widget _phaseExerciseCard(BuildContext context, Map<String, dynamic> exercise) {
   final mediaUrl = (exercise['media_url'] ?? '').toString();
   final mediaMime = (exercise['media_mime'] ?? '').toString();
   final hasImage = mediaUrl.isNotEmpty && !mediaMime.startsWith('video/');
   return MusklCard(
     padding: const EdgeInsets.all(9),
+    onTap: () => openExercisePreview(context, exercise),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ClipRRect(
         borderRadius: BorderRadius.circular(11),
@@ -313,6 +315,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _memberLookupLoading = false;
   bool _privacyAccepted = false;
   late String _role;
+  Map<String, String> _fieldErrors = {};
 
   @override
   void initState() {
@@ -485,6 +488,60 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  String? _passwordValidationMessage(String password) {
+    final missing = <String>[
+      if (password.length < 8) 'mínimo 8 caracteres',
+      if (!RegExp(r'[A-Z]').hasMatch(password)) 'una mayúscula',
+      if (!RegExp(r'[a-z]').hasMatch(password)) 'una minúscula',
+      if (!RegExp(r'\d').hasMatch(password)) 'un número',
+      if (!RegExp(r'[^A-Za-z0-9\s]').hasMatch(password)) 'un carácter especial',
+    ];
+    return missing.isEmpty ? null : 'Agrega ${missing.join(', ')}.';
+  }
+
+  Map<String, String> _validateRegistrationFields() {
+    final errors = <String, String>{};
+    if (_role == 'Cliente' && _memberNumber.text.trim().isEmpty) {
+      errors['member_number'] = 'Escribe tu número de socio.';
+    }
+    if (_name.text.trim().isEmpty) errors['name'] = 'Escribe tu nombre.';
+    if (_lastName.text.trim().isEmpty) {
+      errors['last_name'] = 'Escribe tu apellido.';
+    }
+    final email = _email.text.trim();
+    if (email.isEmpty) {
+      errors['email'] = 'Escribe tu correo electrónico.';
+    } else if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      errors['email'] = 'Revisa el formato del correo.';
+    }
+    final passwordError = _passwordValidationMessage(_password.text);
+    if (passwordError != null) errors['password'] = passwordError;
+    if (_confirmPassword.text.isEmpty) {
+      errors['confirm_password'] = 'Confirma tu contraseña.';
+    } else if (_password.text != _confirmPassword.text) {
+      errors['confirm_password'] = 'Las contraseñas no coinciden.';
+    }
+    if (_role == 'Cliente' && _birthDate == null) {
+      errors['birth_date'] = 'Selecciona tu fecha de nacimiento.';
+    }
+    if (_role == 'Entrenador' && _selectedSpecialties.isEmpty) {
+      errors['specialties'] = 'Selecciona al menos una especialidad.';
+    }
+    if (_role == 'Admin' && _invite.text.trim().isEmpty) {
+      errors['invite'] = 'Escribe el token de invitación admin.';
+    }
+    return errors;
+  }
+
+  void _fieldChanged(String key) {
+    if (_fieldErrors.containsKey(key)) {
+      setState(() {
+        _fieldErrors.remove(key);
+        _error = null;
+      });
+    }
+  }
+
   Future<void> _submit() async {
     if (!_privacyAccepted) {
       setState(
@@ -493,7 +550,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     if (_role == 'Cliente') {
       if (_memberNumber.text.trim().isEmpty) {
-        setState(() => _error = 'Escribe tu número de socio.');
+        setState(() => _fieldErrors = {
+              ..._fieldErrors,
+              'member_number': 'Escribe tu número de socio.',
+            });
         return;
       }
       if (!_memberLookupDone) {
@@ -501,35 +561,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
         if (!mounted || _error != null || !_memberLookupDone) return;
       }
     }
+    final validationErrors = _validateRegistrationFields();
+    if (validationErrors.isNotEmpty) {
+      setState(() {
+        _fieldErrors = validationErrors;
+        _error = null;
+      });
+      return;
+    }
     final email = _email.text.trim();
-    if (_name.text.trim().isEmpty ||
-        _lastName.text.trim().isEmpty ||
-        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email) ||
-        !isStrongPassword(_password.text)) {
-      setState(() => _error =
-          'Completa tus datos y usa una contraseña de 8 caracteres con mayúscula, minúscula, número y carácter especial.');
-      return;
-    }
-    if (_password.text != _confirmPassword.text) {
-      setState(() => _error = 'Las contraseñas no coinciden.');
-      return;
-    }
-    if (_role == 'Cliente' && _birthDate == null) {
-      setState(() => _error = 'Selecciona tu fecha de nacimiento.');
-      return;
-    }
     if (_role == 'Cliente' && !_memberLookupDone) {
       setState(
           () => _error = 'No pudimos validar tu número. Inténtalo otra vez.');
-      return;
-    }
-    if (_role == 'Entrenador' && _selectedSpecialties.isEmpty) {
-      setState(() => _error = 'Selecciona al menos una especialidad.');
-      return;
-    }
-    if (_role == 'Admin' && _invite.text.trim().isEmpty) {
-      setState(
-          () => _error = 'El registro admin requiere un token de invitación.');
       return;
     }
     setState(() {
@@ -623,7 +666,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             description: 'Entrena y registra tu avance',
             icon: Icons.person_outline,
             selected: _role == 'Cliente',
-            onTap: () => setState(() => _role = 'Cliente'),
+            onTap: () => setState(() {
+              _role = 'Cliente';
+              _fieldErrors.clear();
+              _error = null;
+            }),
           ),
           const SizedBox(width: 7),
           _registrationRoleOption(
@@ -631,7 +678,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             description: 'Administra rutinas y clientes',
             icon: Icons.fitness_center,
             selected: _role == 'Entrenador',
-            onTap: () => setState(() => _role = 'Entrenador'),
+            onTap: () => setState(() {
+              _role = 'Entrenador';
+              _fieldErrors.clear();
+              _error = null;
+            }),
           ),
           const SizedBox(width: 7),
           _registrationRoleOption(
@@ -639,7 +690,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             description: 'Requiere invitación',
             icon: Icons.admin_panel_settings_outlined,
             selected: _role == 'Admin',
-            onTap: () => setState(() => _role = 'Admin'),
+            onTap: () => setState(() {
+              _role = 'Admin';
+              _fieldErrors.clear();
+              _error = null;
+            }),
           ),
         ]),
         const SizedBox(height: 14),
@@ -661,12 +716,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
               label: 'Número de socio *',
               controller: _memberNumber,
               icon: Icons.badge_outlined,
+              errorText: _fieldErrors['member_number'],
               onChanged: (_) => setState(() {
                     _memberLookupDone = false;
                     _memberRegistryId = null;
                     _memberPaymentDueOn = null;
                     _registryMatches = [];
                     _error = null;
+                    _fieldErrors.remove('member_number');
                   })),
           const SizedBox(height: 6),
           Text(
@@ -704,19 +761,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
             label: 'Nombre',
             controller: _name,
             icon: Icons.person_outline,
+            errorText: _fieldErrors['name'],
+            onChanged: (_) => _fieldChanged('name'),
             readOnly: _memberRegistryId != null),
         const SizedBox(height: 14),
         MusklTextField(
             label: 'Apellido',
             controller: _lastName,
             icon: Icons.person_outline,
+            errorText: _fieldErrors['last_name'],
+            onChanged: (_) => _fieldChanged('last_name'),
             readOnly: _memberRegistryId != null),
         const SizedBox(height: 14),
         MusklTextField(
             label: 'Correo electrónico *',
             controller: _email,
             icon: Icons.mail_outline,
-            keyboardType: TextInputType.emailAddress),
+            keyboardType: TextInputType.emailAddress,
+            errorText: _fieldErrors['email'],
+            onChanged: (_) => _fieldChanged('email')),
         const SizedBox(height: 14),
         MusklTextField(
             label: 'Teléfono (opcional)',
@@ -731,6 +794,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
               onTap: _loading || _memberRegistryId != null
                   ? () {}
                   : _pickBirthDate),
+          if (_fieldErrors['birth_date'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, left: 12),
+              child: Text(_fieldErrors['birth_date']!,
+                  style:
+                      const TextStyle(color: AppColors.danger, fontSize: 12)),
+            ),
         ],
         const SizedBox(height: 14),
         if (_role == 'Entrenador') ...[
@@ -741,6 +811,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const Text('ESPECIALIDADES',
                     style: TextStyle(fontWeight: FontWeight.w800)),
                 const Text('Selecciona una o varias'),
+                if (_fieldErrors['specialties'] != null)
+                  Text(_fieldErrors['specialties']!,
+                      style: const TextStyle(color: AppColors.danger)),
                 const Divider(),
                 for (final specialty in _trainerSpecialties)
                   CheckboxListTile(
@@ -756,6 +829,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               } else {
                                 _selectedSpecialties.remove(specialty);
                               }
+                              if (_selectedSpecialties.isNotEmpty) {
+                                _fieldErrors.remove('specialties');
+                              }
                             }),
                   ),
               ])),
@@ -770,7 +846,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
           MusklTextField(
               label: 'Token de invitación admin',
               controller: _invite,
-              icon: Icons.key),
+              icon: Icons.key,
+              errorText: _fieldErrors['invite'],
+              onChanged: (_) => _fieldChanged('invite')),
           const SizedBox(height: 14),
         ],
         MusklTextField(
@@ -778,7 +856,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
             controller: _password,
             icon: Icons.lock_outline,
             obscure: true,
-            onChanged: (_) => setState(() {})),
+            errorText: _fieldErrors['password'],
+            onChanged: (_) {
+              setState(() {
+                _fieldErrors.remove('password');
+                if (_confirmPassword.text.isNotEmpty) {
+                  _fieldErrors.remove('confirm_password');
+                }
+              });
+            }),
         const SizedBox(height: 8),
         PasswordStrength(password: _password.text),
         const SizedBox(height: 14),
@@ -786,7 +872,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
             label: 'Confirmar contraseña',
             controller: _confirmPassword,
             icon: Icons.lock_outline,
-            obscure: true),
+            obscure: true,
+            errorText: _fieldErrors['confirm_password'],
+            onChanged: (_) => _fieldChanged('confirm_password')),
         const SizedBox(height: 10),
         MusklCard(
           child: Row(children: [
@@ -820,7 +908,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         ),
         if (_error != null) ...[
           const SizedBox(height: 12),
-          Text(_error!, style: const TextStyle(color: AppColors.red)),
+          Text(_error!, style: const TextStyle(color: AppColors.danger)),
         ],
         const SizedBox(height: 22),
         MusklButton(
@@ -1485,7 +1573,7 @@ class _DeactivateMemberScreenState extends State<DeactivateMemberScreen> {
                 widget.role == 'trainer'
                     ? 'El entrenador perderá acceso de inmediato. Sus clientes quedarán sin entrenador asignado para que el administrador pueda reasignarlos. Sus datos se eliminarán después de 30 días si no se reactiva.'
                     : 'El socio perderá acceso de inmediato. La cuenta y sus datos se eliminarán después de 30 días si no se reactiva.',
-                style: TextStyle(color: AppColors.red))),
+                style: TextStyle(color: AppColors.danger))),
         MusklButton(
             label: _saving ? 'Procesando…' : 'Confirmar baja',
             style: MusklButtonStyle.primary,
@@ -1616,7 +1704,7 @@ class _TrainerPhasesScreenState extends State<TrainerPhasesScreen> {
             return const Center(child: CircularProgressIndicator());
           if (snapshot.hasError)
             return Text('No se pudieron cargar las fases: ${snapshot.error}',
-                style: const TextStyle(color: AppColors.red));
+                style: const TextStyle(color: AppColors.danger));
           final data = snapshot.data ?? {};
           final phases = (data['phases'] as List? ?? [])
               .map((phase) => Map<String, dynamic>.from(phase as Map))
@@ -1664,8 +1752,8 @@ class _TrainerPhasesScreenState extends State<TrainerPhasesScreen> {
                                           for (final exercise in dayGroup.value)
                                             SizedBox(
                                               width: tileWidth,
-                                              child:
-                                                  _phaseExerciseCard(exercise),
+                                              child: _phaseExerciseCard(
+                                                  context, exercise),
                                             ),
                                         ],
                                       );
@@ -2443,43 +2531,39 @@ class _OnboardingStartScreenState extends State<OnboardingStartScreen> {
                   .toList(),
             ),
             const SizedBox(height: 20),
-            const Text('Entrenador'),
-            const SizedBox(height: 4),
-            Text(
-              'Si eliges uno, recibirá tu solicitud y deberá aceptarla para asignarte una rutina.',
-              style: TextStyle(color: AppColors.textMuted),
-            ),
-            const SizedBox(height: 8),
-            if (_trainers.isEmpty)
+            if (_trainerId != null)
+              Builder(builder: (context) {
+                final selectedTrainer =
+                    _trainers.cast<Map<String, dynamic>?>().firstWhere(
+                          (trainer) => trainer?['id'].toString() == _trainerId,
+                          orElse: () => null,
+                        );
+                return MusklCard(
+                  child: Row(children: [
+                    const Icon(Icons.fitness_center, color: AppColors.red),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('ENTRENADOR ELEGIDO',
+                              style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800)),
+                          Text(selectedTrainer == null
+                              ? 'Solicitud de entrenador seleccionada'
+                              : '${selectedTrainer['first_name']} ${selectedTrainer['last_name']}'),
+                        ],
+                      ),
+                    ),
+                  ]),
+                );
+              })
+            else
               const MusklCard(
-                child: Text(
-                    'No hay entrenadores activos disponibles. Puedes solicitar uno después desde tu panel.'),
-              ),
-            for (final trainer in _trainers)
-              _option(
-                '${trainer['first_name']} ${trainer['last_name']}',
-                subtitle: trainer['specialty']?.toString(),
-                selected: _trainerId == trainer['id'].toString(),
-                onTap: () {
-                  setState(() {
-                    _trainerId = trainer['id'].toString();
-                    _error = null;
-                  });
-                  _saveDraft();
-                },
-              ),
-            _option(
-              'Elegir después',
-              subtitle: 'Puedes solicitar un entrenador desde tu panel.',
-              selected: _trainerId == null,
-              onTap: () {
-                setState(() {
-                  _trainerId = null;
-                  _error = null;
-                });
-                _saveDraft();
-              },
-            ),
+                  child: Text(
+                      'No elegiste entrenador. Podrás solicitar uno desde tu panel cuando termines el registro.')),
             const SizedBox(height: 20),
             const Text('Datos físicos'),
             const SizedBox(height: 8),
@@ -2598,7 +2682,8 @@ class _OnboardingStartScreenState extends State<OnboardingStartScreen> {
                         ?.copyWith(color: AppColors.textMuted)),
                 const SizedBox(height: 16),
                 if (_error != null) ...[
-                  Text(_error!, style: const TextStyle(color: AppColors.red)),
+                  Text(_error!,
+                      style: const TextStyle(color: AppColors.danger)),
                   const SizedBox(height: 12),
                   if (_optionsFailed)
                     Align(

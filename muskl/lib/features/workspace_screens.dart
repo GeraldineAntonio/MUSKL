@@ -15,6 +15,7 @@ import '../core/theme/app_colors.dart';
 import '../core/widgets/muskl_bottom_nav.dart';
 import '../core/widgets/muskl_button.dart';
 import '../core/widgets/muskl_card.dart';
+import '../core/widgets/exercise_preview.dart';
 import '../core/widgets/password_strength.dart';
 import '../core/widgets/profile_photo_avatar.dart';
 import 'auth/auth_models.dart';
@@ -80,11 +81,15 @@ class _SplashScreenState extends State<SplashScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Image.asset(
-                      'assets/images/muskl_logo_transparent.png',
-                      width: 240,
-                      height: 240,
-                      fit: BoxFit.contain,
+                    Container(
+                      width: 88,
+                      height: 88,
+                      decoration: BoxDecoration(
+                        color: AppColors.red,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Icon(Icons.fitness_center,
+                          color: AppColors.white, size: 46),
                     ),
                   ],
                 ),
@@ -137,12 +142,15 @@ class WelcomeScreen extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Image.asset(
-                                'assets/images/muskl_logo_transparent.png',
-                                width: 190,
-                                height: 190,
-                                alignment: Alignment.centerLeft,
-                                fit: BoxFit.contain,
+                              Container(
+                                width: 68,
+                                height: 68,
+                                decoration: BoxDecoration(
+                                  color: AppColors.red,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Icon(Icons.fitness_center,
+                                    color: AppColors.white, size: 36),
                               ),
                               const SizedBox(height: 48),
                               Text('Tu entrenamiento.\nTu siguiente paso.',
@@ -7621,6 +7629,9 @@ class _AdminRoutineDetailScreenState extends State<AdminRoutineDetailScreen> {
                                                 child: MusklCard(
                                                   padding:
                                                       const EdgeInsets.all(9),
+                                                  onTap: () =>
+                                                      openExercisePreview(
+                                                          context, exercise),
                                                   child: Column(
                                                     crossAxisAlignment:
                                                         CrossAxisAlignment
@@ -9957,7 +9968,7 @@ class _AdminRequestsScreenState extends State<AdminRequestsScreen> {
                                     ? 'ENTRENADOR · ${request['email']}'
                                     : _showDeletions
                                         ? 'CLIENTE · ${request['email']} · Socio ${request['member_number'] ?? '—'}'
-                                        : '${request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}'),
+                                        : '${request['role'] == 'client' ? 'Socio' : request['role'] == 'trainer' ? 'Entrenador' : 'Administrador'} · ${request['email']}${request['role'] == 'client' && request['member_number'] != null ? ' · Nº ${request['member_number']}' : ''}'),
                             if (_showAdminDeactivations) ...[
                               const SizedBox(height: 8),
                               Text(

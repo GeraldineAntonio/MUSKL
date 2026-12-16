@@ -165,9 +165,9 @@ class _BirthdayConfettiPainter extends CustomPainter {
 
   final Animation<double> progress;
   static const _colors = [
-    Color(0xFFFF3348),
-    Color(0xFFFFA6B0),
-    Color(0xFFFFC857),
+    Color(0xFF0A4FA8),
+    Color(0xFF79AEF0),
+    Color(0xFF3EC4D8),
     Color(0xFF58D7E8),
     Color(0xFFB78BFA),
     Color(0xFF74D99F),

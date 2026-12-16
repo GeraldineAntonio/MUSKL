@@ -24,6 +24,9 @@ class MusklBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Depend on Theme so this bar rebuilds immediately when the app theme
+    // changes, even if the user leaves the appearance screen at once.
+    final theme = Theme.of(context);
     return Container(
       decoration: BoxDecoration(
         color: AppColors.bgDeep,
@@ -67,7 +70,7 @@ class MusklBottomNav extends StatelessWidget {
                                   items[i].icon,
                                   size: 21,
                                   color: i == currentIndex
-                                      ? AppColors.red
+                                      ? theme.colorScheme.primary
                                       : AppColors.textMuted,
                                 ),
                                 const SizedBox(height: 2),
@@ -80,7 +83,7 @@ class MusklBottomNav extends StatelessWidget {
                                         ? FontWeight.w800
                                         : FontWeight.w600,
                                     color: i == currentIndex
-                                        ? AppColors.red
+                                        ? theme.colorScheme.primary
                                         : AppColors.textMuted,
                                   ),
                                 ),

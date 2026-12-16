@@ -75,7 +75,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
   bool _promptingEntryPermissions = false;
   bool _promptingOptionalNotifications = false;
   bool _syncingGrantedPushPermission = false;
-  bool _entryPermissionsSatisfied = false;
+  bool _entryPermissionPromptCompleted = false;
   int? _promptedUpdateBuild;
 
   @override
@@ -115,7 +115,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
         _showingAppUpdate ||
         _promptingEntryPermissions ||
         _promptingOptionalNotifications ||
-        !_entryPermissionsSatisfied) {
+        !_entryPermissionPromptCompleted) {
       return;
     }
     _checkingAppUpdate = true;
@@ -165,85 +165,86 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
     _promptingEntryPermissions = true;
     try {
       const permissions = MethodChannel('mx.muskl.muskl/permissions');
-      while (mounted) {
-        var locationAllowed = false;
-        var cameraAllowed = false;
-        try {
-          cameraAllowed = await permissions
-                  .invokeMethod<bool>('isCameraPermissionGranted') ??
+      const promptKey = 'app_entry_permissions_requested_v2';
+      var locationAllowed =
+          await permissions.invokeMethod<bool>('isLocationPermissionGranted') ??
               false;
-        } catch (_) {}
-        try {
-          locationAllowed = await permissions
-                  .invokeMethod<bool>('isLocationPermissionGranted') ??
+      var cameraAllowed =
+          await permissions.invokeMethod<bool>('isCameraPermissionGranted') ??
               false;
-        } catch (_) {}
-        if (locationAllowed && cameraAllowed) {
-          _entryPermissionsSatisfied = true;
-          await appPreferencesStorage.write(
-              key: 'app_location_permission_granted', value: 'true');
-          await appPreferencesStorage.write(
-              key: 'app_camera_permission_granted', value: 'true');
-          if (authController.session != null) {
-            unawaited(_registerEntryPermissionOnLogin());
-          }
-          await _requestOptionalNotificationsOnce();
-          return;
-        }
 
-        final missing = [
-          if (!locationAllowed) 'ubicación',
-          if (!cameraAllowed) 'cámara',
-        ].join(' y ');
-        final context = appNavigatorKey.currentContext;
-        if (context == null || !context.mounted) {
-          await Future<void>.delayed(const Duration(milliseconds: 150));
-          continue;
+      if (locationAllowed && cameraAllowed) {
+        await _finishEntryPermissionRequest();
+        await _requestOptionalNotificationsOnce();
+        return;
+      }
+
+      // Ask the OS directly on first entry: no extra MUSKL pre-permission
+      // dialog and no repeated prompt whenever the app resumes.
+      if (await appPreferencesStorage.read(key: promptKey) == 'true') {
+        _entryPermissionPromptCompleted = true;
+        return;
+      }
+      await appPreferencesStorage.write(key: promptKey, value: 'true');
+      if (!locationAllowed) {
+        try {
+          await permissions.invokeMethod<bool>('requestLocationPermission');
+        } catch (_) {}
+      }
+      if (!cameraAllowed) {
+        try {
+          await permissions.invokeMethod<bool>('requestCameraPermission');
+        } catch (_) {}
+      }
+
+      locationAllowed =
+          await permissions.invokeMethod<bool>('isLocationPermissionGranted') ??
+              false;
+      cameraAllowed =
+          await permissions.invokeMethod<bool>('isCameraPermissionGranted') ??
+              false;
+      _entryPermissionPromptCompleted = true;
+      if (locationAllowed) {
+        await appPreferencesStorage.write(
+            key: 'app_location_permission_granted', value: 'true');
+      }
+      if (cameraAllowed) {
+        await appPreferencesStorage.write(
+            key: 'app_camera_permission_granted', value: 'true');
+      }
+      if (locationAllowed && cameraAllowed) {
+        if (authController.session != null) {
+          unawaited(_registerEntryPermissionOnLogin());
         }
-        final action = await showDialog<String>(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext) => AlertDialog(
-            title: const Text('Activa los permisos'),
-            content: Text(
-              'Para continuar, activa los permisos de $missing. La cámara sirve para tomar fotos; para elegir una imagen se usa el selector del teléfono. Las notificaciones son opcionales.',
+        await _requestOptionalNotificationsOnce();
+      } else if (mounted) {
+        rootScaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+            content: const Text(
+                'Puedes activar ubicación y cámara desde los ajustes del teléfono.'),
+            action: SnackBarAction(
+              label: 'Ajustes',
+              onPressed: () =>
+                  unawaited(permissions.invokeMethod<void>('openAppSettings')),
             ),
-            scrollable: true,
-            actionsOverflowDirection: VerticalDirection.down,
-            actionsOverflowAlignment: OverflowBarAlignment.end,
-            actionsOverflowButtonSpacing: 4,
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, 'settings'),
-                child: const Text('Abrir ajustes'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, 'retry'),
-                child: const Text('Activar permisos'),
-              ),
-            ],
           ),
         );
-        if (action == 'settings') {
-          await permissions.invokeMethod<void>('openAppSettings');
-          return;
-        }
-        if (action != 'retry') continue;
-        if (!locationAllowed) {
-          try {
-            await permissions.invokeMethod<bool>('requestLocationPermission');
-          } catch (_) {}
-        }
-        if (!cameraAllowed) {
-          try {
-            await permissions.invokeMethod<bool>('requestCameraPermission');
-          } catch (_) {}
-        }
       }
     } catch (_) {
-      _entryPermissionsSatisfied = false;
+      _entryPermissionPromptCompleted = true;
     } finally {
       _promptingEntryPermissions = false;
+    }
+  }
+
+  Future<void> _finishEntryPermissionRequest() async {
+    _entryPermissionPromptCompleted = true;
+    await appPreferencesStorage.write(
+        key: 'app_location_permission_granted', value: 'true');
+    await appPreferencesStorage.write(
+        key: 'app_camera_permission_granted', value: 'true');
+    if (authController.session != null) {
+      unawaited(_registerEntryPermissionOnLogin());
     }
   }
 
@@ -282,28 +283,7 @@ class _MusklAppState extends State<MusklApp> with WidgetsBindingObserver {
       final isFreshInstall =
           await permissions.invokeMethod<bool>('isFreshInstall') ?? false;
       if (!isFreshInstall) return;
-      final context = appNavigatorKey.currentContext;
-      if (context == null || !context.mounted) return;
-      final allow = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Notificaciones opcionales'),
-          content: const Text(
-              '¿Quieres recibir avisos del gimnasio y recordatorios? Puedes seguir usando MUSKL si prefieres no activarlas.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Ahora no'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Activar'),
-            ),
-          ],
-        ),
-      );
       await appPreferencesStorage.write(key: promptKey, value: 'true');
-      if (allow != true) return;
       final allowed =
           await pushNotificationService.requestNotificationPermission();
       await appPreferencesStorage.write(
